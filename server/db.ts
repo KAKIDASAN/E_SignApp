@@ -68,11 +68,11 @@ export async function upsertUser(user: InsertUser): Promise<void> {
   await db.insert(users).values(values).onDuplicateKeyUpdate({ set: updateSet });
 }
 
-export async function getUserByOpenId(openId: string): Promise<User | undefined> {
+export async function getUserByOpenId(openId: string): Promise<User | null> {
   const db = await getDb();
-  if (!db) return undefined;
+  if (!db) return null;
   const result = await db.select().from(users).where(eq(users.openId, openId)).limit(1);
-  return result[0];
+  return result[0] ?? null;
 }
 
 export async function getAllUsers(limit = 100, offset = 0): Promise<User[]> {
@@ -81,11 +81,11 @@ export async function getAllUsers(limit = 100, offset = 0): Promise<User[]> {
   return db.select().from(users).orderBy(desc(users.createdAt)).limit(limit).offset(offset);
 }
 
-export async function getUserById(id: number): Promise<User | undefined> {
+export async function getUserById(id: number): Promise<User | null> {
   const db = await getDb();
-  if (!db) return undefined;
+  if (!db) return null;
   const result = await db.select().from(users).where(eq(users.id, id)).limit(1);
-  return result[0];
+  return result[0] ?? null;
 }
 
 export async function updateUserRole(id: number, role: "user" | "admin"): Promise<void> {
@@ -116,11 +116,11 @@ export async function createDocument(doc: InsertDocument): Promise<number> {
   return (result[0] as { insertId: number }).insertId;
 }
 
-export async function getDocumentById(id: number): Promise<Document | undefined> {
+export async function getDocumentById(id: number): Promise<Document | null> {
   const db = await getDb();
-  if (!db) return undefined;
+  if (!db) return null;
   const result = await db.select().from(documents).where(eq(documents.id, id)).limit(1);
-  return result[0];
+  return result[0] ?? null;
 }
 
 export async function listDocuments(
@@ -193,11 +193,11 @@ export async function getSignaturesByDocument(documentId: number): Promise<Signa
   return db.select().from(signatures).where(eq(signatures.documentId, documentId)).orderBy(desc(signatures.signatureTime));
 }
 
-export async function getSignatureById(id: number): Promise<Signature | undefined> {
+export async function getSignatureById(id: number): Promise<Signature | null> {
   const db = await getDb();
-  if (!db) return undefined;
+  if (!db) return null;
   const result = await db.select().from(signatures).where(eq(signatures.id, id)).limit(1);
-  return result[0];
+  return result[0] ?? null;
 }
 
 export async function deleteSignature(id: number): Promise<void> {
@@ -255,11 +255,11 @@ export async function createCertificate(cert: InsertCertificate): Promise<number
   return (result[0] as { insertId: number }).insertId;
 }
 
-export async function getCertificateByUserId(userId: number): Promise<Certificate | undefined> {
+export async function getCertificateByUserId(userId: number): Promise<Certificate | null> {
   const db = await getDb();
-  if (!db) return undefined;
+  if (!db) return null;
   const result = await db.select().from(certificates).where(eq(certificates.userId, userId)).orderBy(desc(certificates.createdAt)).limit(1);
-  return result[0];
+  return result[0] ?? null;
 }
 
 export async function deleteCertificate(id: number): Promise<void> {

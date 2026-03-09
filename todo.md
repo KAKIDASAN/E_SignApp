@@ -39,3 +39,6 @@
 - [x] Vitest tests for crypto service (SHA256, RSA key pair, sign/verify)
 - [x] Vitest tests for auth router (me, logout)
 - [x] Vitest tests for admin guard (FORBIDDEN for non-admin)
+
+## Bug Fixes
+- [x] Fix certificates.getMine query returning undefined data on /certificates page (root cause: tRPC superjson serializes `undefined` as `[Max Depth]`; fixed by returning `null` from all db query helpers and the router)

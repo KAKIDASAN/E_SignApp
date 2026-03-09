@@ -324,7 +324,8 @@ export const appRouter = router({
   // ── Certificates ──────────────────────────────────────────────────────────
   certificates: router({
     getMine: protectedProcedure.query(async ({ ctx }) => {
-      return getCertificateByUserId(ctx.user.id);
+      const cert = await getCertificateByUserId(ctx.user.id);
+      return cert ?? null;
     }),
 
     generate: protectedProcedure.mutation(async ({ ctx }) => {
