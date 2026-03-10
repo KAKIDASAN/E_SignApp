@@ -72,6 +72,7 @@ function Router() {
       <Route path="/unauthorized" component={Unauthorized} />
       {/* Core — protected routes */}
       <Route path="/"><ProtectedRoute permission={PERMISSIONS.DASHBOARD}><Dashboard /></ProtectedRoute></Route>
+      <Route path="/dashboard"><ProtectedRoute permission={PERMISSIONS.DASHBOARD}><Dashboard /></ProtectedRoute></Route>
       <Route path="/documents"><ProtectedRoute permission={PERMISSIONS.DOCUMENT_HISTORY}><Documents /></ProtectedRoute></Route>
       <Route path="/documents/:id"><ProtectedRoute permission={PERMISSIONS.DOCUMENT_HISTORY}><ValidationResult /></ProtectedRoute></Route>
       <Route path="/audit-logs"><ProtectedRoute permission={PERMISSIONS.AUDIT_LOGS}><AuditLogs /></ProtectedRoute></Route>

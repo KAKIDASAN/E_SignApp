@@ -22,7 +22,7 @@ const navGroups = [
   {
     label: "Core",
     items: [
-      { label: "Dashboard",            href: "/",                      icon: BarChart2,    permission: PERMISSIONS.DASHBOARD,         help: "Overview of all validation activity, statistics, and recent documents." },
+      { label: "Dashboard",            href: "/dashboard",             icon: BarChart2,    permission: PERMISSIONS.DASHBOARD,         help: "Overview of all validation activity, statistics, and recent documents." },
       { label: "Key Generator",        href: "/keys",                  icon: Cpu,          permission: PERMISSIONS.KEY_GENERATOR,     help: "Generate RSA-2048/4096, ECDSA P-256/P-384/P-521, and Ed25519 key pairs." },
       { label: "Key Vault",            href: "/vault",                 icon: Shield,       permission: PERMISSIONS.KEY_VAULT,         help: "AES-256-GCM encrypted key storage. Store, manage, rotate, and revoke cryptographic keys." },
       { label: "Staff PKI Management", href: "/staff-pki",             icon: Users,        permission: PERMISSIONS.STAFF_PKI,         help: "Staff PKI module: provision RSA-2048 certificates, store PKCS#12 bundles." },
@@ -138,7 +138,7 @@ export default function AppLayout({ children, title }: AppLayoutProps) {
   const SidebarContent = () => (
     <div className="flex flex-col h-full bg-slate-900 border-r border-slate-800">
       {/* Logo */}
-      <Link href="/" className="flex items-center gap-3 px-5 py-5 border-b border-slate-800 hover:bg-slate-800/60 transition-colors cursor-pointer group" title="Go to Dashboard">
+      <Link href="/dashboard" className="flex items-center gap-3 px-5 py-5 border-b border-slate-800 hover:bg-slate-800/60 transition-colors cursor-pointer group" title="Go to Dashboard">
         <div className="bg-gradient-to-br from-blue-500 to-blue-700 rounded-lg p-2 shadow-lg shadow-blue-500/20 group-hover:shadow-blue-500/40 transition-shadow">
           <Shield className="h-5 w-5 text-white" />
         </div>

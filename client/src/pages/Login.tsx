@@ -20,7 +20,7 @@ export default function Login() {
   // Already logged in — redirect to dashboard (must be in useEffect to avoid setState-during-render)
   useEffect(() => {
     if (!loading && user) {
-      navigate("/");
+      navigate("/dashboard");
     }
   }, [loading, user, navigate]);
 
@@ -45,7 +45,7 @@ export default function Login() {
       }
       // Invalidate auth cache so useAuth picks up the new session
       await utils.auth.me.invalidate();
-      navigate("/");
+      navigate("/dashboard");
     } catch {
       setError("Network error — please try again");
     } finally {
