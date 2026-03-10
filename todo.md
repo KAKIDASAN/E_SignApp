@@ -55,3 +55,6 @@
 - [x] Fix ApiKeys.tsx field name mismatch (keyName → name)
 - [x] Fix WebhooksPage.tsx field name mismatch (status → active)
 - [x] Fix AdminSettings.tsx field name mismatch (flagName → featureName)
+
+## Bug Fixes (Round 3)
+- [x] Fix /certificates page: PEM header type error — added server-side PEM type validation with clear error messages and client-side inline pre-validation in PkiCertificates.tsx

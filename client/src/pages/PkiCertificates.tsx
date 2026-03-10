@@ -16,9 +16,34 @@ export default function PkiCertificates() {
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [pemContent, setPemContent] = useState("");
   const [pemName, setPemName] = useState("");
+  const [pemError, setPemError] = useState<string | null>(null);
   const [p12Password, setP12Password] = useState("");
   const [p12File, setP12File] = useState<string | null>(null);
   const [p12FileName, setP12FileName] = useState("");
+
+  const validatePemHeader = (pem: string): string | null => {
+    const trimmed = pem.trim();
+    if (!trimmed) return null;
+    const match = trimmed.match(/-----BEGIN ([^-]+)-----/);
+    if (!match) return 'No PEM header found. Content must start with "-----BEGIN CERTIFICATE-----".';
+    const type = match[1].trim();
+    if (['CERTIFICATE', 'X509 CERTIFICATE', 'TRUSTED CERTIFICATE'].includes(type)) return null;
+    if (/PRIVATE KEY/i.test(type)) return 'This is a private key, not a certificate. Paste a "-----BEGIN CERTIFICATE-----" block.';
+    if (/CERTIFICATE REQUEST/i.test(type)) return 'This is a CSR (Certificate Signing Request), not a signed certificate.';
+    if (/PUBLIC KEY/i.test(type)) return 'This is a public key, not a certificate. Paste a "-----BEGIN CERTIFICATE-----" block.';
+    return `Invalid PEM type "${type}". Expected "-----BEGIN CERTIFICATE-----".`;
+  };
+
+  const handlePemChange = (value: string) => {
+    setPemContent(value);
+    setPemError(validatePemHeader(value));
+  };
+
+  const handleImportPem = () => {
+    const err = validatePemHeader(pemContent);
+    if (err) { setPemError(err); return; }
+    importPemMutation.mutate({ pemContent, name: pemName || undefined });
+  };
 
   const { data: certs = [], isLoading, refetch } = trpc.certificates.list.useQuery();
 
@@ -156,10 +181,16 @@ export default function PkiCertificates() {
                     className="w-full h-48 text-xs font-mono bg-background border border-border rounded p-3 text-foreground resize-none focus:outline-none focus:ring-2 focus:ring-primary/50"
                     placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
                     value={pemContent}
-                    onChange={(e) => setPemContent(e.target.value)}
+                    onChange={(e) => handlePemChange(e.target.value)}
                   />
                 </div>
-                <Button onClick={() => importPemMutation.mutate({ pemContent, name: pemName || undefined })} disabled={!pemContent.trim() || importPemMutation.isPending} className="w-full">
+                {pemError && (
+                  <div className="flex items-start gap-2 p-3 rounded-md bg-destructive/10 border border-destructive/30 text-destructive text-sm">
+                    <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+                    <span>{pemError}</span>
+                  </div>
+                )}
+                <Button onClick={handleImportPem} disabled={!pemContent.trim() || !!pemError || importPemMutation.isPending} className="w-full">
                   {importPemMutation.isPending ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Importing...</> : <><Upload className="h-4 w-4 mr-2" /> Import PEM Certificate</>}
                 </Button>
               </CardContent>

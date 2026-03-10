@@ -152,10 +152,45 @@ export function importPemCertificate(pemContent: string): {
   validTo: Date;
   isCA: boolean;
 } {
-  const cert = forge.pki.certificateFromPem(pemContent);
+  // Normalize line endings and trim whitespace
+  const normalized = pemContent.trim().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+  // Detect PEM type from header
+  const headerMatch = normalized.match(/-----BEGIN ([^-]+)-----/);
+  const headerType = headerMatch ? headerMatch[1].trim() : null;
+
+  const validCertHeaders = ['CERTIFICATE', 'X509 CERTIFICATE', 'TRUSTED CERTIFICATE'];
+
+  if (!headerType) {
+    throw new Error(
+      'Invalid PEM format: no PEM header found. The content must start with "-----BEGIN CERTIFICATE-----".'
+    );
+  }
+  if (!validCertHeaders.includes(headerType)) {
+    if (/PRIVATE KEY/i.test(headerType)) {
+      throw new Error(
+        'This PEM contains a private key, not a certificate. Please paste a certificate PEM that starts with "-----BEGIN CERTIFICATE-----".'
+      );
+    }
+    if (/CERTIFICATE REQUEST|NEW CERTIFICATE REQUEST/i.test(headerType)) {
+      throw new Error(
+        'This PEM contains a Certificate Signing Request (CSR), not a signed certificate. Please paste a signed certificate PEM.'
+      );
+    }
+    if (/PUBLIC KEY/i.test(headerType)) {
+      throw new Error(
+        'This PEM contains a public key, not a certificate. Please paste a certificate PEM that starts with "-----BEGIN CERTIFICATE-----".'
+      );
+    }
+    throw new Error(
+      `Invalid PEM type "${headerType}". Expected a certificate PEM starting with "-----BEGIN CERTIFICATE-----".`
+    );
+  }
+
+  const cert = forge.pki.certificateFromPem(normalized);
   const isCA = !!(cert.getExtension("basicConstraints") as { cA?: boolean } | null)?.cA;
   return {
-    certPem: pemContent,
+    certPem: normalized,
     commonName: cert.subject.getField("CN")?.value ?? null,
     issuer: cert.issuer.getField("CN")?.value ?? null,
     validFrom: cert.validity.notBefore,
