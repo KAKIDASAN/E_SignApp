@@ -276,3 +276,286 @@ export async function countAuditLogs(): Promise<number> {
   const result = await db.select({ count: sql<number>`count(*)` }).from(auditLogs);
   return result[0]?.count ?? 0;
 }
+
+// ─── Key Vault ────────────────────────────────────────────────────────────────
+import {
+  KeyVaultEntry, InsertKeyVaultEntry, keyVault,
+  PkiCertificate, InsertPkiCertificate, pkiCertificates,
+  CaRegistryEntry, InsertCaRegistryEntry, caRegistry,
+  CsrRequest, InsertCsrRequest, csrRequests,
+  SignedDocument, InsertSignedDocument, signedDocuments,
+  WorkflowTemplate, InsertWorkflowTemplate, workflowTemplates,
+  WorkflowInstance, InsertWorkflowInstance, workflowInstances,
+  ApiKey, InsertApiKey, apiKeys,
+  Webhook, InsertWebhook, webhooks,
+  FeatureFlag, featureFlags,
+} from "../drizzle/schema";
+
+export async function createKeyVaultEntry(entry: InsertKeyVaultEntry): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(keyVault).values(entry);
+  return (result[0] as { insertId: number }).insertId;
+}
+
+export async function listKeyVaultEntries(userId: number): Promise<KeyVaultEntry[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(keyVault).where(and(eq(keyVault.userId, userId), eq(keyVault.status, "active"))).orderBy(desc(keyVault.createdAt));
+}
+
+export async function getKeyVaultEntryById(id: number): Promise<KeyVaultEntry | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.select().from(keyVault).where(eq(keyVault.id, id)).limit(1);
+  return result[0] ?? null;
+}
+
+export async function deleteKeyVaultEntry(id: number): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(keyVault).set({ status: "revoked" }).where(eq(keyVault.id, id));
+}
+
+export async function countKeyVaultEntries(userId: number): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+  const result = await db.select({ count: sql<number>`count(*)` }).from(keyVault).where(and(eq(keyVault.userId, userId), eq(keyVault.status, "active")));
+  return result[0]?.count ?? 0;
+}
+
+// ─── PKI Certificates ─────────────────────────────────────────────────────────
+
+export async function createPkiCertificate(cert: InsertPkiCertificate): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(pkiCertificates).values(cert);
+  return (result[0] as { insertId: number }).insertId;
+}
+
+export async function listPkiCertificates(userId: number, limit = 50): Promise<PkiCertificate[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(pkiCertificates).where(eq(pkiCertificates.userId, userId)).orderBy(desc(pkiCertificates.createdAt)).limit(limit);
+}
+
+export async function getPkiCertificateById(id: number): Promise<PkiCertificate | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.select().from(pkiCertificates).where(eq(pkiCertificates.id, id)).limit(1);
+  return result[0] ?? null;
+}
+
+export async function deletePkiCertificate(id: number): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(pkiCertificates).set({ status: "revoked" }).where(eq(pkiCertificates.id, id));
+}
+
+export async function countPkiCertificates(userId: number): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+  const result = await db.select({ count: sql<number>`count(*)` }).from(pkiCertificates).where(and(eq(pkiCertificates.userId, userId), eq(pkiCertificates.status, "active")));
+  return result[0]?.count ?? 0;
+}
+
+// ─── CA Registry ──────────────────────────────────────────────────────────────
+
+export async function createCaEntry(ca: InsertCaRegistryEntry): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(caRegistry).values(ca);
+  return (result[0] as { insertId: number }).insertId;
+}
+
+export async function listCaEntries(): Promise<CaRegistryEntry[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(caRegistry).where(eq(caRegistry.status, "active")).orderBy(desc(caRegistry.createdAt));
+}
+
+export async function getCaEntryById(id: number): Promise<CaRegistryEntry | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.select().from(caRegistry).where(eq(caRegistry.id, id)).limit(1);
+  return result[0] ?? null;
+}
+
+export async function deleteCaEntry(id: number): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(caRegistry).set({ status: "revoked" }).where(eq(caRegistry.id, id));
+}
+
+// ─── CSR Requests ─────────────────────────────────────────────────────────────
+
+export async function createCsrRequest(csr: InsertCsrRequest): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(csrRequests).values(csr);
+  return (result[0] as { insertId: number }).insertId;
+}
+
+export async function listCsrRequests(userId: number): Promise<CsrRequest[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(csrRequests).where(eq(csrRequests.userId, userId)).orderBy(desc(csrRequests.createdAt));
+}
+
+export async function getCsrRequestById(id: number): Promise<CsrRequest | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.select().from(csrRequests).where(eq(csrRequests.id, id)).limit(1);
+  return result[0] ?? null;
+}
+
+export async function updateCsrStatus(id: number, status: string, issuedCertId?: number): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(csrRequests).set({ status, ...(issuedCertId ? { issuedCertId } : {}) }).where(eq(csrRequests.id, id));
+}
+
+// ─── Signed Documents ─────────────────────────────────────────────────────────
+
+export async function createSignedDocument(doc: InsertSignedDocument): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(signedDocuments).values(doc);
+  return (result[0] as { insertId: number }).insertId;
+}
+
+export async function listSignedDocuments(userId: number, limit = 50): Promise<SignedDocument[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(signedDocuments).where(eq(signedDocuments.userId, userId)).orderBy(desc(signedDocuments.signedAt)).limit(limit);
+}
+
+export async function getSignedDocumentById(id: number): Promise<SignedDocument | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.select().from(signedDocuments).where(eq(signedDocuments.id, id)).limit(1);
+  return result[0] ?? null;
+}
+
+export async function countSignedDocuments(userId: number): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+  const result = await db.select({ count: sql<number>`count(*)` }).from(signedDocuments).where(eq(signedDocuments.userId, userId));
+  return result[0]?.count ?? 0;
+}
+
+// ─── Workflow Templates ───────────────────────────────────────────────────────
+
+export async function createWorkflowTemplate(tmpl: InsertWorkflowTemplate): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(workflowTemplates).values(tmpl);
+  return (result[0] as { insertId: number }).insertId;
+}
+
+export async function listWorkflowTemplates(userId: number): Promise<WorkflowTemplate[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(workflowTemplates).where(eq(workflowTemplates.createdBy, userId)).orderBy(desc(workflowTemplates.createdAt));
+}
+
+export async function getWorkflowTemplateById(id: number): Promise<WorkflowTemplate | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.select().from(workflowTemplates).where(eq(workflowTemplates.id, id)).limit(1);
+  return result[0] ?? null;
+}
+
+// ─── Workflow Instances ───────────────────────────────────────────────────────
+
+export async function createWorkflowInstance(inst: InsertWorkflowInstance): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(workflowInstances).values(inst);
+  return (result[0] as { insertId: number }).insertId;
+}
+
+export async function listWorkflowInstances(userId: number, limit = 50): Promise<WorkflowInstance[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(workflowInstances).where(eq(workflowInstances.createdBy, userId)).orderBy(desc(workflowInstances.createdAt)).limit(limit);
+}
+
+export async function getWorkflowInstanceById(id: number): Promise<WorkflowInstance | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.select().from(workflowInstances).where(eq(workflowInstances.id, id)).limit(1);
+  return result[0] ?? null;
+}
+
+export async function updateWorkflowInstanceStatus(id: number, status: string, currentStep?: number): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(workflowInstances).set({
+    status,
+    ...(currentStep !== undefined ? { currentStep } : {}),
+    ...(status === "completed" ? { completedAt: new Date() } : {}),
+  }).where(eq(workflowInstances.id, id));
+}
+
+// ─── API Keys ─────────────────────────────────────────────────────────────────
+
+export async function createApiKey(key: InsertApiKey): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(apiKeys).values(key);
+  return (result[0] as { insertId: number }).insertId;
+}
+
+export async function listApiKeys(userId: number): Promise<ApiKey[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(apiKeys).where(and(eq(apiKeys.userId, userId), eq(apiKeys.status, "active"))).orderBy(desc(apiKeys.createdAt));
+}
+
+export async function revokeApiKey(id: number, userId: number): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(apiKeys).set({ status: "revoked" }).where(and(eq(apiKeys.id, id), eq(apiKeys.userId, userId)));
+}
+
+// ─── Webhooks ─────────────────────────────────────────────────────────────────
+
+export async function createWebhook(hook: InsertWebhook): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(webhooks).values(hook);
+  return (result[0] as { insertId: number }).insertId;
+}
+
+export async function listWebhooks(userId: number): Promise<Webhook[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(webhooks).where(eq(webhooks.userId, userId)).orderBy(desc(webhooks.createdAt));
+}
+
+export async function deleteWebhook(id: number, userId: number): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.delete(webhooks).where(and(eq(webhooks.id, id), eq(webhooks.userId, userId)));
+}
+
+export async function updateWebhookStatus(id: number, active: boolean): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(webhooks).set({ active }).where(eq(webhooks.id, id));
+}
+
+// ─── Feature Flags ────────────────────────────────────────────────────────────
+
+export async function listFeatureFlags(): Promise<FeatureFlag[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(featureFlags).orderBy(featureFlags.featureName);
+}
+
+export async function updateFeatureFlag(featureName: string, enabled: boolean, updatedBy: number): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(featureFlags).set({ enabled, updatedBy }).where(eq(featureFlags.featureName, featureName));
+}

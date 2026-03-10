@@ -106,3 +106,180 @@ export const auditLogs = mysqlTable("auditLogs", {
 });
 export type AuditLog = typeof auditLogs.$inferSelect;
 export type InsertAuditLog = typeof auditLogs.$inferInsert;
+
+// ─── Key Vault ────────────────────────────────────────────────────────────────
+export const keyVault = mysqlTable("keyVault", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  keyName: varchar("keyName", { length: 256 }).notNull(),
+  keyType: varchar("keyType", { length: 32 }).default("RSA").notNull(),
+  algorithm: varchar("algorithm", { length: 64 }).default("RSA").notNull(),
+  keySize: int("keySize").default(2048).notNull(),
+  publicKey: text("publicKey").notNull(),
+  encryptedPrivateKey: text("encryptedPrivateKey").notNull(),
+  fingerprint: varchar("fingerprint", { length: 128 }),
+  status: varchar("status", { length: 32 }).default("active").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type KeyVaultEntry = typeof keyVault.$inferSelect;
+export type InsertKeyVaultEntry = typeof keyVault.$inferInsert;
+
+// ─── PKI Certificates ─────────────────────────────────────────────────────────
+export const pkiCertificates = mysqlTable("pkiCertificates", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  subject: varchar("subject", { length: 512 }),
+  commonName: varchar("commonName", { length: 256 }),
+  organization: varchar("organization", { length: 256 }),
+  email: varchar("email", { length: 320 }),
+  issuer: varchar("issuer", { length: 512 }),
+  serialNumber: varchar("serialNumber", { length: 256 }),
+  certPem: text("certPem"),
+  keyVaultId: int("keyVaultId"),
+  isCA: boolean("isCA").default(false).notNull(),
+  parentCaId: int("parentCaId"),
+  validFrom: timestamp("validFrom"),
+  validTo: timestamp("validTo"),
+  status: varchar("status", { length: 32 }).default("active").notNull(),
+  certType: varchar("certType", { length: 64 }).default("user").notNull(),
+  sigAlgorithm: varchar("sigAlgorithm", { length: 128 }),
+  keyUsage: varchar("keyUsage", { length: 512 }),
+  importedFrom: varchar("importedFrom", { length: 64 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type PkiCertificate = typeof pkiCertificates.$inferSelect;
+export type InsertPkiCertificate = typeof pkiCertificates.$inferInsert;
+
+// ─── CA Registry ──────────────────────────────────────────────────────────────
+export const caRegistry = mysqlTable("caRegistry", {
+  id: int("id").autoincrement().primaryKey(),
+  name: varchar("name", { length: 256 }).notNull(),
+  type: varchar("type", { length: 32 }).default("root").notNull(),
+  certPem: text("certPem"),
+  encryptedPrivateKey: text("encryptedPrivateKey"),
+  subject: varchar("subject", { length: 512 }),
+  serialNumber: varchar("serialNumber", { length: 256 }),
+  validFrom: timestamp("validFrom"),
+  validTo: timestamp("validTo"),
+  status: varchar("status", { length: 32 }).default("active").notNull(),
+  parentCaId: int("parentCaId"),
+  createdBy: int("createdBy"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type CaRegistryEntry = typeof caRegistry.$inferSelect;
+export type InsertCaRegistryEntry = typeof caRegistry.$inferInsert;
+
+// ─── CSR Requests ─────────────────────────────────────────────────────────────
+export const csrRequests = mysqlTable("csrRequests", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  csrPem: text("csrPem"),
+  subject: varchar("subject", { length: 512 }),
+  commonName: varchar("commonName", { length: 256 }),
+  organization: varchar("organization", { length: 256 }),
+  email: varchar("email", { length: 320 }),
+  keyVaultId: int("keyVaultId"),
+  status: varchar("status", { length: 32 }).default("pending").notNull(),
+  issuedCertId: int("issuedCertId"),
+  caId: int("caId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type CsrRequest = typeof csrRequests.$inferSelect;
+export type InsertCsrRequest = typeof csrRequests.$inferInsert;
+
+// ─── Signed Documents ─────────────────────────────────────────────────────────
+export const signedDocuments = mysqlTable("signedDocuments", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  originalName: varchar("originalName", { length: 512 }),
+  originalFileUrl: text("originalFileUrl"),
+  originalFileKey: varchar("originalFileKey", { length: 512 }),
+  signedFileUrl: text("signedFileUrl"),
+  signedFileKey: varchar("signedFileKey", { length: 512 }),
+  certId: int("certId"),
+  signerName: varchar("signerName", { length: 512 }),
+  signerEmail: varchar("signerEmail", { length: 320 }),
+  algorithm: varchar("algorithm", { length: 128 }),
+  timestampUsed: boolean("timestampUsed").default(false).notNull(),
+  tsaUrl: varchar("tsaUrl", { length: 512 }),
+  signatureHash: varchar("signatureHash", { length: 256 }),
+  fileSize: bigint("fileSize", { mode: "number" }),
+  signedAt: timestamp("signedAt").defaultNow().notNull(),
+});
+export type SignedDocument = typeof signedDocuments.$inferSelect;
+export type InsertSignedDocument = typeof signedDocuments.$inferInsert;
+
+// ─── Workflow Templates ───────────────────────────────────────────────────────
+export const workflowTemplates = mysqlTable("workflowTemplates", {
+  id: int("id").autoincrement().primaryKey(),
+  name: varchar("name", { length: 256 }).notNull(),
+  description: text("description"),
+  type: varchar("type", { length: 32 }).default("sequential").notNull(),
+  steps: json("steps"),
+  createdBy: int("createdBy"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type WorkflowTemplate = typeof workflowTemplates.$inferSelect;
+export type InsertWorkflowTemplate = typeof workflowTemplates.$inferInsert;
+
+// ─── Workflow Instances ───────────────────────────────────────────────────────
+export const workflowInstances = mysqlTable("workflowInstances", {
+  id: int("id").autoincrement().primaryKey(),
+  templateId: int("templateId"),
+  name: varchar("name", { length: 256 }),
+  documentName: varchar("documentName", { length: 512 }),
+  documentUrl: text("documentUrl"),
+  documentKey: varchar("documentKey", { length: 512 }),
+  status: varchar("status", { length: 32 }).default("pending").notNull(),
+  currentStep: int("currentStep").default(0).notNull(),
+  signers: json("signers"),
+  createdBy: int("createdBy"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  completedAt: timestamp("completedAt"),
+});
+export type WorkflowInstance = typeof workflowInstances.$inferSelect;
+export type InsertWorkflowInstance = typeof workflowInstances.$inferInsert;
+
+// ─── API Keys ─────────────────────────────────────────────────────────────────
+export const apiKeys = mysqlTable("apiKeys", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  name: varchar("name", { length: 256 }).notNull(),
+  keyPrefix: varchar("keyPrefix", { length: 16 }).notNull(),
+  keyHash: varchar("keyHash", { length: 256 }).notNull(),
+  permissions: json("permissions"),
+  lastUsedAt: timestamp("lastUsedAt"),
+  expiresAt: timestamp("expiresAt"),
+  status: varchar("status", { length: 32 }).default("active").notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type ApiKey = typeof apiKeys.$inferSelect;
+export type InsertApiKey = typeof apiKeys.$inferInsert;
+
+// ─── Webhooks ─────────────────────────────────────────────────────────────────
+export const webhooks = mysqlTable("webhooks", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  name: varchar("name", { length: 256 }).notNull(),
+  url: text("url").notNull(),
+  events: json("events"),
+  secret: varchar("secret", { length: 256 }),
+  active: boolean("active").default(true).notNull(),
+  lastTriggeredAt: timestamp("lastTriggeredAt"),
+  failureCount: int("failureCount").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type Webhook = typeof webhooks.$inferSelect;
+export type InsertWebhook = typeof webhooks.$inferInsert;
+
+// ─── Feature Flags ────────────────────────────────────────────────────────────
+export const featureFlags = mysqlTable("featureFlags", {
+  id: int("id").autoincrement().primaryKey(),
+  featureName: varchar("featureName", { length: 128 }).notNull(),
+  enabled: boolean("enabled").default(true).notNull(),
+  description: text("description"),
+  updatedBy: int("updatedBy"),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type FeatureFlag = typeof featureFlags.$inferSelect;
+export type InsertFeatureFlag = typeof featureFlags.$inferInsert;

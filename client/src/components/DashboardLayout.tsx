@@ -26,11 +26,15 @@ import {
 import { getLoginUrl } from "@/const";
 import { useIsMobile } from "@/hooks/useMobile";
 import {
+  BarChart3,
   ClipboardList,
   FileCheck,
   FileSignature,
   FileUp,
   Files,
+  GitBranch,
+  Key,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   PanelLeft,
@@ -38,6 +42,7 @@ import {
   Shield,
   ShieldCheck,
   Users,
+  Webhook,
 } from "lucide-react";
 import { CSSProperties, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
@@ -50,9 +55,26 @@ const mainMenuItems = [
   { icon: Files, label: "Validations", path: "/validations" },
 ];
 
+const pkiMenuItems = [
+  { icon: KeyRound, label: "Key Generator", path: "/keys/generate" },
+  { icon: Key, label: "Key Vault", path: "/keys" },
+  { icon: ShieldCheck, label: "Certificates", path: "/pki/certificates" },
+  { icon: Shield, label: "Internal CA", path: "/pki/ca" },
+];
+
+const signingMenuItems = [
+  { icon: FileSignature, label: "Sign Document", path: "/sign" },
+  { icon: FileCheck, label: "Signed Documents", path: "/signed" },
+  { icon: GitBranch, label: "Workflows", path: "/workflows" },
+];
+
 const adminMenuItems = [
+  { icon: BarChart3, label: "Compliance Reports", path: "/compliance" },
+  { icon: Key, label: "API Keys", path: "/api-keys" },
+  { icon: Webhook, label: "Webhooks", path: "/webhooks" },
   { icon: ClipboardList, label: "Audit Logs", path: "/audit-logs" },
   { icon: Users, label: "User Management", path: "/users" },
+  { icon: Settings, label: "Admin Settings", path: "/admin/settings" },
 ];
 
 const SIDEBAR_WIDTH_KEY = "esign-sidebar-width";
@@ -133,7 +155,7 @@ function DashboardLayoutContent({
   const isMobile = useIsMobile();
   const isAdmin = user?.role === "admin";
 
-  const allItems = [...mainMenuItems, ...(isAdmin ? adminMenuItems : [])];
+  const allItems = [...mainMenuItems, ...pkiMenuItems, ...signingMenuItems, ...(isAdmin ? adminMenuItems : [])];
   const activeMenuItem = allItems.find((item) => location.startsWith(item.path) && (item.path !== "/documents" || location === "/documents"));
 
   useEffect(() => {
@@ -213,6 +235,58 @@ function DashboardLayoutContent({
               </SidebarMenu>
             </SidebarGroup>
 
+            <SidebarGroup className="mt-2">
+              {!isCollapsed && (
+                <SidebarGroupLabel className="text-sidebar-foreground/40 text-xs uppercase tracking-wider px-3 mb-1">
+                  PKI & Certificates
+                </SidebarGroupLabel>
+              )}
+              <SidebarMenu className="px-2">
+                {pkiMenuItems.map((item) => {
+                  const isActive = location === item.path || location.startsWith(item.path + "/");
+                  return (
+                    <SidebarMenuItem key={item.path}>
+                      <SidebarMenuButton
+                        isActive={isActive}
+                        onClick={() => setLocation(item.path)}
+                        tooltip={item.label}
+                        className="h-9 font-normal"
+                      >
+                        <item.icon className={`h-4 w-4 ${isActive ? "text-sidebar-primary" : "text-sidebar-foreground/70"}`} />
+                        <span className="text-sm">{item.label}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroup>
+
+            <SidebarGroup className="mt-2">
+              {!isCollapsed && (
+                <SidebarGroupLabel className="text-sidebar-foreground/40 text-xs uppercase tracking-wider px-3 mb-1">
+                  Document Signing
+                </SidebarGroupLabel>
+              )}
+              <SidebarMenu className="px-2">
+                {signingMenuItems.map((item) => {
+                  const isActive = location === item.path || location.startsWith(item.path + "/");
+                  return (
+                    <SidebarMenuItem key={item.path}>
+                      <SidebarMenuButton
+                        isActive={isActive}
+                        onClick={() => setLocation(item.path)}
+                        tooltip={item.label}
+                        className="h-9 font-normal"
+                      >
+                        <item.icon className={`h-4 w-4 ${isActive ? "text-sidebar-primary" : "text-sidebar-foreground/70"}`} />
+                        <span className="text-sm">{item.label}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroup>
+
             {isAdmin && (
               <SidebarGroup className="mt-2">
                 {!isCollapsed && (
@@ -222,7 +296,7 @@ function DashboardLayoutContent({
                 )}
                 <SidebarMenu className="px-2">
                   {adminMenuItems.map((item) => {
-                    const isActive = location.startsWith(item.path);
+                    const isActive = location === item.path || location.startsWith(item.path + "/");
                     return (
                       <SidebarMenuItem key={item.path}>
                         <SidebarMenuButton

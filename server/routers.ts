@@ -4,6 +4,7 @@ import { COOKIE_NAME } from "@shared/const";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
+import crypto from "crypto";
 import {
   countAuditLogs,
   countUsers,
@@ -28,9 +29,59 @@ import {
   listValidationResults,
   updateUserRole,
   deleteUser,
+  // Key Vault
+  createKeyVaultEntry,
+  listKeyVaultEntries,
+  getKeyVaultEntryById,
+  deleteKeyVaultEntry,
+  countKeyVaultEntries,
+  // PKI Certificates
+  createPkiCertificate,
+  listPkiCertificates,
+  getPkiCertificateById,
+  deletePkiCertificate,
+  countPkiCertificates,
+  // CA Registry
+  createCaEntry,
+  listCaEntries,
+  getCaEntryById,
+  deleteCaEntry,
+  // CSR
+  createCsrRequest,
+  listCsrRequests,
+  getCsrRequestById,
+  updateCsrStatus,
+  // Signed Documents
+  createSignedDocument,
+  listSignedDocuments,
+  getSignedDocumentById,
+  countSignedDocuments,
+  // Workflows
+  createWorkflowTemplate,
+  listWorkflowTemplates,
+  getWorkflowTemplateById,
+  createWorkflowInstance,
+  listWorkflowInstances,
+  getWorkflowInstanceById,
+  updateWorkflowInstanceStatus,
+  // API Keys
+  createApiKey,
+  listApiKeys,
+  revokeApiKey,
+  // Webhooks
+  createWebhook,
+  listWebhooks,
+  deleteWebhook,
+  updateWebhookStatus,
+  // Feature Flags
+  listFeatureFlags,
+  updateFeatureFlag,
 } from "./db";
 import { storagePut } from "./storage";
 import { runValidation } from "./validationOrchestrator";
+import { generateRsaKeyPair, generateEccKeyPair } from "./keyVaultService";
+import { createRootCa, createIntermediateCa, issueCertificate, generateCsr, parseCertificatePem, generateCrl } from "./internalCaService";
+import { signDocument, importP12Certificate, importPemCertificate, computeDocumentHash } from "./documentSigningService";
 
 // ─── Admin guard ──────────────────────────────────────────────────────────────
 const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
@@ -77,14 +128,17 @@ export const appRouter = router({
   dashboard: router({
     stats: protectedProcedure.query(async ({ ctx }) => {
       const isAdmin = ctx.user.role === "admin";
-      const [totalDocs, totalValidations, totalUsers, totalLogs, scoreBreakdown] = await Promise.all([
+      const [totalDocs, totalValidations, totalUsers, totalLogs, scoreBreakdown, totalKeys, totalCerts, totalSigned] = await Promise.all([
         countValidationDocuments(),
         countValidationResults(),
         isAdmin ? countUsers() : Promise.resolve(0),
         isAdmin ? countAuditLogs() : Promise.resolve(0),
         countValidResultsByScore(),
+        countKeyVaultEntries(ctx.user.id),
+        countPkiCertificates(ctx.user.id),
+        countSignedDocuments(ctx.user.id),
       ]);
-      return { totalDocs, totalValidations, totalUsers, totalLogs, scoreBreakdown };
+      return { totalDocs, totalValidations, totalUsers, totalLogs, scoreBreakdown, totalKeys, totalCerts, totalSigned };
     }),
 
     recentValidations: protectedProcedure.query(async () => {
@@ -95,13 +149,7 @@ export const appRouter = router({
   // ── Validation ────────────────────────────────────────────────────────────
   validation: router({
     upload: protectedProcedure
-      .input(
-        z.object({
-          fileBase64: z.string(),
-          fileName: z.string(),
-          fileSize: z.number(),
-        })
-      )
+      .input(z.object({ fileBase64: z.string(), fileName: z.string(), fileSize: z.number() }))
       .mutation(async ({ ctx, input }) => {
         const fileBuffer = Buffer.from(input.fileBase64, "base64");
         const suffix = Date.now().toString(36);
@@ -120,11 +168,9 @@ export const appRouter = router({
 
         await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_UPLOAD", docId, `Uploaded PDF for validation: ${input.fileName}`);
 
-        // Run validation immediately
         let validationId: number | null = null;
         try {
           const report = await runValidation(fileBuffer, input.fileName);
-
           validationId = await createValidationResult({
             documentId: docId,
             overallScore: report.overallScore,
@@ -139,7 +185,6 @@ export const appRouter = router({
             validatedBy: ctx.user.id,
           });
 
-          // Store per-signature records
           for (let i = 0; i < report.signatures.length; i++) {
             const sig = report.signatures[i];
             await createSignatureRecord({
@@ -169,14 +214,7 @@ export const appRouter = router({
             });
           }
 
-          await logAction(
-            ctx.user.id,
-            ctx.user.email ?? null,
-            "DOCUMENT_VALIDATE",
-            docId,
-            `Validation complete. Score: ${report.overallScore}/100. Signatures: ${report.signatures.length}`,
-            report.isValid ? "success" : "warning"
-          );
+          await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_VALIDATE", docId, `Validation complete. Score: ${report.overallScore}/100`, report.isValid ? "success" : "warning");
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
           await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_VALIDATE", docId, `Validation error: ${msg}`, "failure");
@@ -246,7 +284,7 @@ export const appRouter = router({
           await deleteValidationResult(result.id);
         }
         await deleteValidationDocument(input.documentId);
-        await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_DELETE", input.documentId, `Deleted validation document: ${doc.filename}`);
+        await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_DELETE", input.documentId, `Deleted: ${doc.filename}`);
         return { success: true };
       }),
   }),
@@ -268,18 +306,628 @@ export const appRouter = router({
       }),
   }),
 
+  // ── Key Vault ─────────────────────────────────────────────────────────────
+  keys: router({
+    generate: protectedProcedure
+      .input(z.object({
+        keyName: z.string().min(1).max(256),
+        algorithm: z.enum(["RSA", "ECC"]),
+        keySize: z.number().optional(),
+        eccCurve: z.enum(["P-256", "P-384", "P-521"]).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        let result;
+        if (input.algorithm === "RSA") {
+          result = await generateRsaKeyPair((input.keySize ?? 2048) as 2048 | 3072 | 4096);
+        } else {
+          result = generateEccKeyPair((input.eccCurve ?? "P-256") as "P-256" | "P-384" | "P-521");
+        }
+        const id = await createKeyVaultEntry({
+          userId: ctx.user.id,
+          keyName: input.keyName,
+          keyType: input.algorithm,
+          algorithm: result.algorithm,
+          keySize: result.keySize,
+          publicKey: result.publicKeyPem,
+          encryptedPrivateKey: result.encryptedPrivateKey,
+          fingerprint: result.fingerprint,
+          status: "active",
+        });
+        await logAction(ctx.user.id, ctx.user.email ?? null, "KEY_GENERATE", undefined, `Generated ${result.algorithm}-${result.keySize} key: ${input.keyName}`);
+        return { id, publicKey: result.publicKeyPem, fingerprint: result.fingerprint, algorithm: result.algorithm, keySize: result.keySize };
+      }),
+
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return listKeyVaultEntries(ctx.user.id);
+    }),
+
+    getPublicKey: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const entry = await getKeyVaultEntryById(input.id);
+        if (!entry || entry.userId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND" });
+        return { publicKey: entry.publicKey, fingerprint: entry.fingerprint, algorithm: entry.algorithm, keySize: entry.keySize };
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const entry = await getKeyVaultEntryById(input.id);
+        if (!entry || entry.userId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND" });
+        await deleteKeyVaultEntry(input.id);
+        await logAction(ctx.user.id, ctx.user.email ?? null, "KEY_DELETE", undefined, `Deleted key: ${entry.keyName}`);
+        return { success: true };
+      }),
+  }),
+
+  // ── PKI Certificates ──────────────────────────────────────────────────────
+  certificates: router({
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return listPkiCertificates(ctx.user.id);
+    }),
+
+    getById: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const cert = await getPkiCertificateById(input.id);
+        if (!cert || cert.userId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND" });
+        return cert;
+      }),
+
+    importPem: protectedProcedure
+      .input(z.object({ pemContent: z.string(), name: z.string().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const parsed = importPemCertificate(input.pemContent);
+        const id = await createPkiCertificate({
+          userId: ctx.user.id,
+          commonName: parsed.commonName ?? input.name ?? "Imported Certificate",
+          issuer: parsed.issuer ?? "Unknown",
+          certPem: parsed.certPem,
+          isCA: parsed.isCA,
+          validFrom: parsed.validFrom,
+          validTo: parsed.validTo,
+          status: "active",
+          certType: parsed.isCA ? "ca" : "user",
+          importedFrom: "pem",
+        });
+        await logAction(ctx.user.id, ctx.user.email ?? null, "CERT_IMPORT", undefined, `Imported PEM certificate: ${parsed.commonName}`);
+        return { id };
+      }),
+
+    importP12: protectedProcedure
+      .input(z.object({ fileBase64: z.string(), password: z.string(), name: z.string().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const p12Buffer = Buffer.from(input.fileBase64, "base64");
+        const imported = importP12Certificate(p12Buffer, input.password);
+        const parsed = parseCertificatePem(imported.certPem);
+        const id = await createPkiCertificate({
+          userId: ctx.user.id,
+          commonName: parsed?.commonName ?? input.name ?? "Imported P12",
+          organization: parsed?.organization ?? null,
+          email: parsed?.email ?? null,
+          issuer: parsed?.issuerCN ?? "Unknown",
+          serialNumber: parsed?.serialNumber ?? null,
+          certPem: imported.certPem,
+          encryptedPrivateKey: imported.encryptedPrivateKey,
+          isCA: parsed?.isCA ?? false,
+          validFrom: parsed?.validFrom ?? null,
+          validTo: parsed?.validTo ?? null,
+          status: "active",
+          certType: "user",
+          sigAlgorithm: parsed?.sigAlgorithm ?? null,
+          keyUsage: parsed?.keyUsage ?? null,
+          importedFrom: "p12",
+        } as Parameters<typeof createPkiCertificate>[0]);
+        await logAction(ctx.user.id, ctx.user.email ?? null, "CERT_IMPORT_P12", undefined, `Imported P12 certificate: ${parsed?.commonName}`);
+        return { id };
+      }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const cert = await getPkiCertificateById(input.id);
+        if (!cert || cert.userId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND" });
+        await deletePkiCertificate(input.id);
+        await logAction(ctx.user.id, ctx.user.email ?? null, "CERT_DELETE", undefined, `Deleted certificate: ${cert.commonName}`);
+        return { success: true };
+      }),
+  }),
+
+  // ── Internal CA ───────────────────────────────────────────────────────────
+  ca: router({
+    list: protectedProcedure.query(async () => {
+      return listCaEntries();
+    }),
+
+    createRoot: adminProcedure
+      .input(z.object({
+        name: z.string(),
+        commonName: z.string(),
+        organization: z.string(),
+        country: z.string().length(2),
+        validityYears: z.number().min(1).max(30),
+        keySize: z.number().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const result = await createRootCa({
+          commonName: input.commonName,
+          organization: input.organization,
+          country: input.country,
+          validityYears: input.validityYears,
+          keySize: (input.keySize ?? 4096) as 2048 | 4096,
+        });
+        const id = await createCaEntry({
+          name: input.name,
+          type: "root",
+          certPem: result.certPem,
+          encryptedPrivateKey: result.encryptedPrivateKey,
+          subject: result.subject,
+          serialNumber: result.serialNumber,
+          validFrom: result.validFrom,
+          validTo: result.validTo,
+          status: "active",
+          createdBy: ctx.user.id,
+        });
+        await logAction(ctx.user.id, ctx.user.email ?? null, "CA_CREATE_ROOT", undefined, `Created Root CA: ${input.name}`);
+        return { id, serialNumber: result.serialNumber, validFrom: result.validFrom, validTo: result.validTo };
+      }),
+
+    createIntermediate: adminProcedure
+      .input(z.object({
+        name: z.string(),
+        commonName: z.string(),
+        organization: z.string(),
+        country: z.string().length(2),
+        validityYears: z.number().min(1).max(20),
+        parentCaId: z.number(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const parentCa = await getCaEntryById(input.parentCaId);
+        if (!parentCa || !parentCa.certPem || !parentCa.encryptedPrivateKey) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Parent CA not found" });
+        }
+        const result = await createIntermediateCa(
+          { commonName: input.commonName, organization: input.organization, country: input.country, validityYears: input.validityYears },
+          parentCa.certPem,
+          parentCa.encryptedPrivateKey
+        );
+        const id = await createCaEntry({
+          name: input.name,
+          type: "intermediate",
+          certPem: result.certPem,
+          encryptedPrivateKey: result.encryptedPrivateKey,
+          subject: result.subject,
+          serialNumber: result.serialNumber,
+          validFrom: result.validFrom,
+          validTo: result.validTo,
+          status: "active",
+          parentCaId: input.parentCaId,
+          createdBy: ctx.user.id,
+        });
+        await logAction(ctx.user.id, ctx.user.email ?? null, "CA_CREATE_INTERMEDIATE", undefined, `Created Intermediate CA: ${input.name}`);
+        return { id, serialNumber: result.serialNumber };
+      }),
+
+    issueCert: protectedProcedure
+      .input(z.object({
+        caId: z.number(),
+        commonName: z.string(),
+        organization: z.string().optional(),
+        email: z.string().email().optional(),
+        country: z.string().optional(),
+        validityDays: z.number().min(1).max(3650),
+        certType: z.enum(["user", "server", "code-signing"]),
+        keyVaultId: z.number().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const ca = await getCaEntryById(input.caId);
+        if (!ca || !ca.certPem || !ca.encryptedPrivateKey) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "CA not found" });
+        }
+
+        let subjectPublicKeyPem: string | undefined;
+        if (input.keyVaultId) {
+          const keyEntry = await getKeyVaultEntryById(input.keyVaultId);
+          if (!keyEntry || keyEntry.userId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND", message: "Key not found" });
+          subjectPublicKeyPem = keyEntry.publicKey;
+        }
+
+        const result = await issueCertificate({
+          commonName: input.commonName,
+          organization: input.organization,
+          email: input.email,
+          country: input.country,
+          validityDays: input.validityDays,
+          certType: input.certType,
+          caCertPem: ca.certPem,
+          caEncryptedPrivateKey: ca.encryptedPrivateKey,
+          subjectPublicKeyPem,
+        });
+
+        const certId = await createPkiCertificate({
+          userId: ctx.user.id,
+          commonName: input.commonName,
+          organization: input.organization ?? null,
+          email: input.email ?? null,
+          issuer: ca.name,
+          serialNumber: result.serialNumber,
+          certPem: result.certPem,
+          keyVaultId: input.keyVaultId ?? null,
+          isCA: false,
+          parentCaId: input.caId,
+          validFrom: result.validFrom,
+          validTo: result.validTo,
+          status: "active",
+          certType: input.certType,
+          importedFrom: "internal-ca",
+          encryptedPrivateKey: result.encryptedPrivateKey,
+        } as Parameters<typeof createPkiCertificate>[0]);
+
+        await logAction(ctx.user.id, ctx.user.email ?? null, "CERT_ISSUE", undefined, `Issued ${input.certType} cert: ${input.commonName} from CA: ${ca.name}`);
+        return { certId, serialNumber: result.serialNumber, validFrom: result.validFrom, validTo: result.validTo };
+      }),
+
+    getCrl: protectedProcedure
+      .input(z.object({ caId: z.number() }))
+      .query(async ({ input }) => {
+        const ca = await getCaEntryById(input.caId);
+        if (!ca || !ca.certPem || !ca.encryptedPrivateKey) throw new TRPCError({ code: "NOT_FOUND" });
+        const crl = generateCrl(ca.certPem, ca.encryptedPrivateKey, []);
+        return { crl, caName: ca.name };
+      }),
+
+    delete: adminProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const ca = await getCaEntryById(input.id);
+        if (!ca) throw new TRPCError({ code: "NOT_FOUND" });
+        await deleteCaEntry(input.id);
+        await logAction(ctx.user.id, ctx.user.email ?? null, "CA_DELETE", undefined, `Deleted CA: ${ca.name}`);
+        return { success: true };
+      }),
+  }),
+
+  // ── CSR ───────────────────────────────────────────────────────────────────
+  csr: router({
+    generate: protectedProcedure
+      .input(z.object({
+        keyVaultId: z.number(),
+        commonName: z.string(),
+        organization: z.string().optional(),
+        country: z.string().optional(),
+        email: z.string().email().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const keyEntry = await getKeyVaultEntryById(input.keyVaultId);
+        if (!keyEntry || keyEntry.userId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND" });
+
+        const { decryptPrivateKey } = await import("./keyVaultService");
+        const privateKeyPem = decryptPrivateKey(keyEntry.encryptedPrivateKey);
+        const csrPem = generateCsr({
+          commonName: input.commonName,
+          organization: input.organization,
+          country: input.country,
+          email: input.email,
+          privateKeyPem,
+        });
+
+        const id = await createCsrRequest({
+          userId: ctx.user.id,
+          csrPem,
+          commonName: input.commonName,
+          organization: input.organization ?? null,
+          email: input.email ?? null,
+          keyVaultId: input.keyVaultId,
+          status: "pending",
+        });
+
+        await logAction(ctx.user.id, ctx.user.email ?? null, "CSR_GENERATE", undefined, `Generated CSR: ${input.commonName}`);
+        return { id, csrPem };
+      }),
+
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return listCsrRequests(ctx.user.id);
+    }),
+  }),
+
+  // ── Document Signing ──────────────────────────────────────────────────────
+  signing: router({
+    sign: protectedProcedure
+      .input(z.object({
+        fileBase64: z.string(),
+        fileName: z.string(),
+        fileSize: z.number(),
+        certId: z.number(),
+        reason: z.string().optional(),
+        location: z.string().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const cert = await getPkiCertificateById(input.certId);
+        if (!cert || cert.userId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND", message: "Certificate not found" });
+        if (!cert.certPem) throw new TRPCError({ code: "BAD_REQUEST", message: "Certificate has no PEM data" });
+
+        const encryptedPrivateKey = (cert as Record<string, unknown>).encryptedPrivateKey as string | null;
+        if (!encryptedPrivateKey) throw new TRPCError({ code: "BAD_REQUEST", message: "No private key associated with this certificate" });
+
+        const fileBuffer = Buffer.from(input.fileBase64, "base64");
+        const signingResult = await signDocument({
+          pdfBuffer: fileBuffer,
+          certPem: cert.certPem,
+          encryptedPrivateKey,
+          reason: input.reason,
+          location: input.location,
+          signerName: cert.commonName ?? undefined,
+        });
+
+        const suffix = Date.now().toString(36);
+        const signedKey = `signed/${ctx.user.id}-${suffix}-signed-${input.fileName}`;
+        const { url: signedUrl } = await storagePut(signedKey, fileBuffer, "application/pdf");
+
+        const docId = await createSignedDocument({
+          userId: ctx.user.id,
+          originalName: input.fileName,
+          signedFileUrl: signedUrl,
+          signedFileKey: signedKey,
+          certId: input.certId,
+          signerName: signingResult.signerName,
+          signerEmail: signingResult.signerEmail ?? null,
+          algorithm: signingResult.algorithm,
+          timestampUsed: signingResult.timestampUsed,
+          signatureHash: signingResult.signatureHash,
+          fileSize: input.fileSize,
+        });
+
+        await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_SIGN", docId, `Signed document: ${input.fileName} with cert: ${cert.commonName}`);
+        return { id: docId, signedUrl, signatureHash: signingResult.signatureHash, signerName: signingResult.signerName };
+      }),
+
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return listSignedDocuments(ctx.user.id);
+    }),
+
+    getById: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const doc = await getSignedDocumentById(input.id);
+        if (!doc || doc.userId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND" });
+        return doc;
+      }),
+
+    computeHash: protectedProcedure
+      .input(z.object({ fileBase64: z.string() }))
+      .mutation(async ({ input }) => {
+        const buffer = Buffer.from(input.fileBase64, "base64");
+        return { sha256: computeDocumentHash(buffer) };
+      }),
+  }),
+
+  // ── Workflows ─────────────────────────────────────────────────────────────
+  workflows: router({
+    createTemplate: protectedProcedure
+      .input(z.object({
+        name: z.string().min(1),
+        description: z.string().optional(),
+        type: z.enum(["sequential", "parallel"]),
+        steps: z.array(z.object({
+          order: z.number(),
+          signerEmail: z.string().email(),
+          signerName: z.string(),
+          required: z.boolean().default(true),
+        })),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const id = await createWorkflowTemplate({
+          name: input.name,
+          description: input.description ?? null,
+          type: input.type,
+          steps: input.steps as unknown as Record<string, unknown>[],
+          createdBy: ctx.user.id,
+        });
+        await logAction(ctx.user.id, ctx.user.email ?? null, "WORKFLOW_CREATE_TEMPLATE", undefined, `Created workflow template: ${input.name}`);
+        return { id };
+      }),
+
+    listTemplates: protectedProcedure.query(async ({ ctx }) => {
+      return listWorkflowTemplates(ctx.user.id);
+    }),
+
+    startWorkflow: protectedProcedure
+      .input(z.object({
+        name: z.string(),
+        templateId: z.number().optional(),
+        documentName: z.string(),
+        fileBase64: z.string(),
+        signers: z.array(z.object({
+          order: z.number(),
+          signerEmail: z.string().email(),
+          signerName: z.string(),
+          status: z.enum(["pending", "signed", "rejected"]).default("pending"),
+        })),
+        type: z.enum(["sequential", "parallel"]).default("sequential"),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const fileBuffer = Buffer.from(input.fileBase64, "base64");
+        const suffix = Date.now().toString(36);
+        const docKey = `workflows/${ctx.user.id}-${suffix}-${input.documentName}`;
+        const { url: docUrl } = await storagePut(docKey, fileBuffer, "application/pdf");
+
+        const id = await createWorkflowInstance({
+          name: input.name,
+          templateId: input.templateId ?? null,
+          documentName: input.documentName,
+          documentUrl: docUrl,
+          documentKey: docKey,
+          status: "pending",
+          currentStep: 0,
+          signers: input.signers as unknown as Record<string, unknown>[],
+          createdBy: ctx.user.id,
+        });
+
+        await logAction(ctx.user.id, ctx.user.email ?? null, "WORKFLOW_START", id, `Started workflow: ${input.name} for ${input.documentName}`);
+        return { id };
+      }),
+
+    listInstances: protectedProcedure.query(async ({ ctx }) => {
+      return listWorkflowInstances(ctx.user.id);
+    }),
+
+    getById: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const inst = await getWorkflowInstanceById(input.id);
+        if (!inst || inst.createdBy !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND" });
+        return inst;
+      }),
+
+    updateStatus: protectedProcedure
+      .input(z.object({ id: z.number(), status: z.enum(["pending", "in_progress", "completed", "cancelled"]), currentStep: z.number().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const inst = await getWorkflowInstanceById(input.id);
+        if (!inst || inst.createdBy !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND" });
+        await updateWorkflowInstanceStatus(input.id, input.status, input.currentStep);
+        await logAction(ctx.user.id, ctx.user.email ?? null, "WORKFLOW_UPDATE", input.id, `Workflow ${input.id} status: ${input.status}`);
+        return { success: true };
+      }),
+  }),
+
+  // ── Compliance Reports ────────────────────────────────────────────────────
+  compliance: router({
+    generateReport: protectedProcedure
+      .input(z.object({
+        reportType: z.enum(["signing_activity", "certificate_usage", "validation_summary", "audit_trail"]),
+        fromDate: z.string().optional(),
+        toDate: z.string().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const [validations, signedDocs, certs, auditEntries] = await Promise.all([
+          listValidationResults(500, 0),
+          listSignedDocuments(ctx.user.id, 500),
+          listPkiCertificates(ctx.user.id, 500),
+          listAuditLogs(ctx.user.role === "admin" ? undefined : ctx.user.id, undefined, undefined, 500, 0),
+        ]);
+
+        const report = {
+          reportType: input.reportType,
+          generatedAt: new Date().toISOString(),
+          generatedBy: ctx.user.email ?? ctx.user.name ?? "Unknown",
+          period: { from: input.fromDate ?? "all-time", to: input.toDate ?? new Date().toISOString() },
+          summary: {
+            totalValidations: validations.length,
+            validSignatures: validations.filter((v) => v.isValid).length,
+            invalidSignatures: validations.filter((v) => !v.isValid).length,
+            averageScore: validations.length > 0 ? Math.round(validations.reduce((s, v) => s + v.overallScore, 0) / validations.length) : 0,
+            totalSignedDocuments: signedDocs.length,
+            totalCertificates: certs.length,
+            activeCertificates: certs.filter((c) => c.status === "active").length,
+            totalAuditEvents: auditEntries.length,
+          },
+          details: {
+            recentValidations: validations.slice(0, 20),
+            recentSignings: signedDocs.slice(0, 20),
+            certificates: certs.slice(0, 50),
+            auditHighlights: auditEntries.slice(0, 50),
+          },
+        };
+
+        await logAction(ctx.user.id, ctx.user.email ?? null, "COMPLIANCE_REPORT", undefined, `Generated ${input.reportType} compliance report`);
+        return report;
+      }),
+  }),
+
+  // ── API Keys ──────────────────────────────────────────────────────────────
+  apiKeys: router({
+    create: protectedProcedure
+      .input(z.object({
+        name: z.string().min(1).max(256),
+        permissions: z.array(z.string()).default([]),
+        expiresInDays: z.number().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const rawKey = crypto.randomBytes(32).toString("hex");
+        const prefix = `esk_${rawKey.substring(0, 8)}`;
+        const keyHash = crypto.createHash("sha256").update(rawKey).digest("hex");
+        const expiresAt = input.expiresInDays ? new Date(Date.now() + input.expiresInDays * 86400000) : null;
+
+        const id = await createApiKey({
+          userId: ctx.user.id,
+          name: input.name,
+          keyPrefix: prefix,
+          keyHash,
+          permissions: input.permissions as unknown as Record<string, unknown>,
+          expiresAt: expiresAt ?? undefined,
+          status: "active",
+        });
+
+        await logAction(ctx.user.id, ctx.user.email ?? null, "API_KEY_CREATE", undefined, `Created API key: ${input.name}`);
+        return { id, key: `${prefix}${rawKey.substring(8)}`, prefix, name: input.name };
+      }),
+
+    list: protectedProcedure.query(async ({ ctx }) => {
+      const keys = await listApiKeys(ctx.user.id);
+      return keys.map((k) => ({ ...k, keyHash: undefined })); // never expose hash
+    }),
+
+    revoke: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        await revokeApiKey(input.id, ctx.user.id);
+        await logAction(ctx.user.id, ctx.user.email ?? null, "API_KEY_REVOKE", undefined, `Revoked API key ID: ${input.id}`);
+        return { success: true };
+      }),
+  }),
+
+  // ── Webhooks ──────────────────────────────────────────────────────────────
+  webhooks: router({
+    create: protectedProcedure
+      .input(z.object({
+        name: z.string().min(1),
+        url: z.string().url(),
+        events: z.array(z.string()).min(1),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const secret = crypto.randomBytes(24).toString("hex");
+        const id = await createWebhook({
+          userId: ctx.user.id,
+          name: input.name,
+          url: input.url,
+          events: input.events as unknown as Record<string, unknown>,
+          secret,
+          active: true,
+        });
+        await logAction(ctx.user.id, ctx.user.email ?? null, "WEBHOOK_CREATE", undefined, `Created webhook: ${input.name} → ${input.url}`);
+        return { id, secret };
+      }),
+
+    list: protectedProcedure.query(async ({ ctx }) => {
+      return listWebhooks(ctx.user.id);
+    }),
+
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        await deleteWebhook(input.id, ctx.user.id);
+        await logAction(ctx.user.id, ctx.user.email ?? null, "WEBHOOK_DELETE", undefined, `Deleted webhook ID: ${input.id}`);
+        return { success: true };
+      }),
+
+    toggleActive: protectedProcedure
+      .input(z.object({ id: z.number(), active: z.boolean() }))
+      .mutation(async ({ input }) => {
+        await updateWebhookStatus(input.id, input.active);
+        return { success: true };
+      }),
+  }),
+
   // ── Audit Logs ────────────────────────────────────────────────────────────
   auditLogs: router({
     list: protectedProcedure
-      .input(
-        z.object({
-          documentId: z.number().optional(),
-          action: z.string().optional(),
-          limit: z.number().default(100),
-          offset: z.number().default(0),
-          allUsers: z.boolean().default(false),
-        })
-      )
+      .input(z.object({
+        documentId: z.number().optional(),
+        action: z.string().optional(),
+        limit: z.number().default(100),
+        offset: z.number().default(0),
+        allUsers: z.boolean().default(false),
+      }))
       .query(async ({ ctx, input }) => {
         const userId = input.allUsers && ctx.user.role === "admin" ? undefined : ctx.user.id;
         return listAuditLogs(userId, input.documentId, input.action, input.limit, input.offset);
@@ -308,6 +956,21 @@ export const appRouter = router({
         if (input.id === ctx.user.id) throw new TRPCError({ code: "BAD_REQUEST", message: "Cannot delete yourself" });
         await deleteUser(input.id);
         await logAction(ctx.user.id, ctx.user.email ?? null, "USER_DELETE", undefined, `Deleted user ID: ${input.id}`);
+        return { success: true };
+      }),
+  }),
+
+  // ── Admin Settings ────────────────────────────────────────────────────────
+  admin: router({
+    listFeatureFlags: adminProcedure.query(async () => {
+      return listFeatureFlags();
+    }),
+
+    updateFeatureFlag: adminProcedure
+      .input(z.object({ featureName: z.string(), enabled: z.boolean() }))
+      .mutation(async ({ ctx, input }) => {
+        await updateFeatureFlag(input.featureName, input.enabled, ctx.user.id);
+        await logAction(ctx.user.id, ctx.user.email ?? null, "FEATURE_FLAG_UPDATE", undefined, `Feature flag ${input.featureName} set to ${input.enabled}`);
         return { success: true };
       }),
   }),
