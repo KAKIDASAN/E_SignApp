@@ -6,9 +6,14 @@ import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
 import {
   FileText, CheckCircle2, XCircle, AlertTriangle, Upload, ArrowRight,
-  Shield, Clock, Users, ClipboardList,
+  Shield, Clock, Users, ClipboardList, Key, FileSignature, BarChart3,
 } from "lucide-react";
 import { useLocation } from "wouter";
+import { useMemo } from "react";
+import {
+  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
+  PieChart, Pie, Cell, Legend,
+} from "recharts";
 
 function StatusBadge({ isValid, score }: { isValid: boolean; score: number }) {
   if (isValid && score >= 80) return <span className="badge-valid px-2 py-0.5 rounded-full text-xs font-medium">Valid</span>;
@@ -16,12 +21,54 @@ function StatusBadge({ isValid, score }: { isValid: boolean; score: number }) {
   return <span className="badge-warning px-2 py-0.5 rounded-full text-xs font-medium">Partial</span>;
 }
 
+const COLORS = {
+  valid: "#22c55e",
+  invalid: "#ef4444",
+  partial: "#f59e0b",
+  primary: "hsl(var(--primary))",
+};
+
 export default function Dashboard() {
   const { user } = useAuth();
   const [, navigate] = useLocation();
   const { data: stats, isLoading: statsLoading } = trpc.dashboard.stats.useQuery();
   const { data: recent, isLoading: recentLoading } = trpc.dashboard.recentValidations.useQuery();
   const isAdmin = user?.role === "admin";
+
+  // Generate weekly activity data from recent validations (last 7 days)
+  const weeklyData = useMemo(() => {
+    const days: { day: string; validations: number; signed: number }[] = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      days.push({
+        day: d.toLocaleDateString("en-US", { weekday: "short" }),
+        validations: 0,
+        signed: 0,
+      });
+    }
+    if (recent) {
+      recent.forEach((r) => {
+        const date = new Date(r.validatedAt);
+        const dayAgo = Math.floor((Date.now() - date.getTime()) / 86400000);
+        if (dayAgo < 7) {
+          const idx = 6 - dayAgo;
+          if (days[idx]) days[idx].validations++;
+        }
+      });
+    }
+    return days;
+  }, [recent]);
+
+  // Status distribution for pie chart
+  const pieData = useMemo(() => {
+    if (!stats) return [];
+    return [
+      { name: "Valid", value: stats.scoreBreakdown.valid, color: COLORS.valid },
+      { name: "Invalid", value: stats.scoreBreakdown.invalid, color: COLORS.invalid },
+      { name: "Partial", value: stats.scoreBreakdown.partial, color: COLORS.partial },
+    ].filter((d) => d.value > 0);
+  }, [stats]);
 
   return (
     <DashboardLayout>
@@ -31,7 +78,7 @@ export default function Dashboard() {
           <div>
             <h1 className="text-2xl font-bold text-foreground">Validation Dashboard</h1>
             <p className="text-sm text-muted-foreground mt-1">
-              Welcome back, {user?.name ?? "User"} — Digital signature verification platform
+              Welcome back, {user?.name ?? "User"} — Enterprise PKI & Digital Signature Platform
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -51,44 +98,12 @@ export default function Dashboard() {
         {/* Stats cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {[
-            {
-              icon: FileText,
-              label: "Documents",
-              value: statsLoading ? "—" : String(stats?.totalDocs ?? 0),
-              color: "text-primary",
-              bg: "bg-primary/10",
-              path: "/validations",
-            },
-            {
-              icon: CheckCircle2,
-              label: "Valid",
-              value: statsLoading ? "—" : String(stats?.scoreBreakdown.valid ?? 0),
-              color: "text-emerald-400",
-              bg: "bg-emerald-500/10",
-              path: "/validations",
-            },
-            {
-              icon: XCircle,
-              label: "Invalid",
-              value: statsLoading ? "—" : String(stats?.scoreBreakdown.invalid ?? 0),
-              color: "text-red-400",
-              bg: "bg-red-500/10",
-              path: "/validations",
-            },
-            {
-              icon: AlertTriangle,
-              label: "Partial",
-              value: statsLoading ? "—" : String(stats?.scoreBreakdown.partial ?? 0),
-              color: "text-amber-400",
-              bg: "bg-amber-500/10",
-              path: "/validations",
-            },
+            { icon: FileText, label: "Documents", value: statsLoading ? "—" : String(stats?.totalDocs ?? 0), color: "text-primary", bg: "bg-primary/10", path: "/validations" },
+            { icon: CheckCircle2, label: "Valid", value: statsLoading ? "—" : String(stats?.scoreBreakdown.valid ?? 0), color: "text-emerald-400", bg: "bg-emerald-500/10", path: "/validations" },
+            { icon: XCircle, label: "Invalid", value: statsLoading ? "—" : String(stats?.scoreBreakdown.invalid ?? 0), color: "text-red-400", bg: "bg-red-500/10", path: "/validations" },
+            { icon: AlertTriangle, label: "Partial", value: statsLoading ? "—" : String(stats?.scoreBreakdown.partial ?? 0), color: "text-amber-400", bg: "bg-amber-500/10", path: "/validations" },
           ].map((stat) => (
-            <Card
-              key={stat.label}
-              className="bg-card border-border cursor-pointer hover:border-primary/30 transition-colors"
-              onClick={() => navigate(stat.path)}
-            >
+            <Card key={stat.label} className="bg-card border-border cursor-pointer hover:border-primary/30 transition-colors" onClick={() => navigate(stat.path)}>
               <CardContent className="p-5">
                 <div className="flex items-center gap-3">
                   <div className={`w-10 h-10 rounded-xl ${stat.bg} flex items-center justify-center flex-shrink-0`}>
@@ -104,6 +119,68 @@ export default function Dashboard() {
           ))}
         </div>
 
+        {/* Charts row */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* Weekly Activity Trend */}
+          <Card className="lg:col-span-2 bg-card border-border">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base font-semibold text-foreground flex items-center gap-2">
+                <BarChart3 className="h-4 w-4 text-primary" />
+                Weekly Activity Trend
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ResponsiveContainer width="100%" height={200}>
+                <LineChart data={weeklyData} margin={{ top: 5, right: 10, left: -20, bottom: 5 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
+                  <XAxis dataKey="day" tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: "hsl(var(--muted-foreground))", fontSize: 11 }} axisLine={false} tickLine={false} allowDecimals={false} />
+                  <Tooltip
+                    contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: "8px", fontSize: 12 }}
+                    labelStyle={{ color: "hsl(var(--foreground))" }}
+                    itemStyle={{ color: "hsl(var(--muted-foreground))" }}
+                  />
+                  <Line type="monotone" dataKey="validations" stroke="hsl(var(--primary))" strokeWidth={2} dot={{ fill: "hsl(var(--primary))", r: 3 }} name="Validations" />
+                </LineChart>
+              </ResponsiveContainer>
+            </CardContent>
+          </Card>
+
+          {/* Status Distribution */}
+          <Card className="bg-card border-border">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base font-semibold text-foreground flex items-center gap-2">
+                <Shield className="h-4 w-4 text-primary" />
+                Status Distribution
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {pieData.length === 0 ? (
+                <div className="flex flex-col items-center justify-center h-[200px] text-muted-foreground">
+                  <Shield className="h-10 w-10 opacity-20 mb-2" />
+                  <p className="text-xs">No data yet</p>
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height={200}>
+                  <PieChart>
+                    <Pie data={pieData} cx="50%" cy="45%" innerRadius={55} outerRadius={80} paddingAngle={3} dataKey="value">
+                      {pieData.map((entry, index) => (
+                        <Cell key={`cell-${index}`} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: "8px", fontSize: 12 }}
+                      itemStyle={{ color: "hsl(var(--foreground))" }}
+                    />
+                    <Legend iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 11, color: "hsl(var(--muted-foreground))" }} />
+                  </PieChart>
+                </ResponsiveContainer>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Bottom row */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Recent validations */}
           <div className="lg:col-span-2">
@@ -119,9 +196,7 @@ export default function Dashboard() {
               <CardContent>
                 {recentLoading ? (
                   <div className="space-y-3">
-                    {[1, 2, 3].map((i) => (
-                      <div key={i} className="h-12 rounded-lg bg-muted animate-pulse" />
-                    ))}
+                    {[1, 2, 3].map((i) => <div key={i} className="h-12 rounded-lg bg-muted animate-pulse" />)}
                   </div>
                 ) : !recent || recent.length === 0 ? (
                   <div className="text-center py-10">
@@ -143,12 +218,9 @@ export default function Dashboard() {
                           <FileText className="w-4 h-4 text-muted-foreground" />
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-foreground truncate">
-                            Document #{result.documentId}
-                          </p>
+                          <p className="text-sm font-medium text-foreground truncate">Document #{result.documentId}</p>
                           <p className="text-xs text-muted-foreground">
-                            {result.signerCount} signer{result.signerCount !== 1 ? "s" : ""} •{" "}
-                            {new Date(result.validatedAt).toLocaleString()}
+                            {result.signerCount} signer{result.signerCount !== 1 ? "s" : ""} · {new Date(result.validatedAt).toLocaleString()}
                           </p>
                         </div>
                         <div className="flex items-center gap-2 flex-shrink-0">
@@ -163,8 +235,8 @@ export default function Dashboard() {
             </Card>
           </div>
 
-          {/* Quick actions */}
-          <div>
+          {/* Quick actions + System */}
+          <div className="space-y-4">
             <Card className="bg-card border-border">
               <CardHeader className="pb-3">
                 <CardTitle className="text-base font-semibold text-foreground">Quick Actions</CardTitle>
@@ -172,11 +244,10 @@ export default function Dashboard() {
               <CardContent className="space-y-2">
                 {[
                   { icon: Upload, label: "Upload & Validate", path: "/upload", primary: true },
-                  { icon: FileText, label: "All Validations", path: "/validations", primary: false },
+                  { icon: FileSignature, label: "Sign Document", path: "/sign", primary: false },
+                  { icon: Key, label: "Generate Key", path: "/keys/generate", primary: false },
                   { icon: Clock, label: "Audit Logs", path: "/audit-logs", primary: false },
-                  ...(isAdmin ? [
-                    { icon: Users, label: "User Management", path: "/users", primary: false },
-                  ] : []),
+                  ...(isAdmin ? [{ icon: Users, label: "User Management", path: "/users", primary: false }] : []),
                 ].map((action) => (
                   <Button
                     key={action.label}
@@ -191,28 +262,19 @@ export default function Dashboard() {
               </CardContent>
             </Card>
 
-            {/* Admin stats */}
             {isAdmin && (
-              <Card className="bg-card border-border mt-4">
+              <Card className="bg-card border-border">
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base font-semibold text-foreground">System</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
                   <div className="flex items-center justify-between text-sm">
-                    <span className="text-muted-foreground flex items-center gap-2">
-                      <Users className="w-4 h-4" /> Total Users
-                    </span>
-                    <span className="font-semibold text-foreground">
-                      {statsLoading ? "—" : stats?.totalUsers ?? 0}
-                    </span>
+                    <span className="text-muted-foreground flex items-center gap-2"><Users className="w-4 h-4" /> Total Users</span>
+                    <span className="font-semibold text-foreground">{statsLoading ? "—" : stats?.totalUsers ?? 0}</span>
                   </div>
                   <div className="flex items-center justify-between text-sm">
-                    <span className="text-muted-foreground flex items-center gap-2">
-                      <ClipboardList className="w-4 h-4" /> Audit Events
-                    </span>
-                    <span className="font-semibold text-foreground">
-                      {statsLoading ? "—" : stats?.totalLogs ?? 0}
-                    </span>
+                    <span className="text-muted-foreground flex items-center gap-2"><ClipboardList className="w-4 h-4" /> Audit Events</span>
+                    <span className="font-semibold text-foreground">{statsLoading ? "—" : stats?.totalLogs ?? 0}</span>
                   </div>
                 </CardContent>
               </Card>

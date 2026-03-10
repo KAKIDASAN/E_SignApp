@@ -76,6 +76,37 @@ import {
   // Feature Flags
   listFeatureFlags,
   updateFeatureFlag,
+  // CA Providers
+  listCaProviders,
+  getCaProviderById,
+  createCaProvider,
+  updateCaProvider,
+  setActiveCaProvider,
+  deleteCaProvider,
+  // Signature Policies
+  listSignaturePolicies,
+  createSignaturePolicy,
+  deleteSignaturePolicy,
+  // Bulk Signing
+  listBulkSigningJobs,
+  createBulkSigningJob,
+  updateBulkSigningJob,
+  // S/MIME
+  listSmimeKeys,
+  createSmimeKey,
+  deleteSmimeKey,
+  // Staff PKI
+  listStaffPki,
+  createStaffPkiEntry,
+  deleteStaffPkiEntry,
+  // eIDAS
+  listEidasMatrix,
+  upsertEidasEntry,
+  // Dashboard charts
+  getWeeklyActivityData,
+  getSigningActivityData,
+  getStatusDistribution,
+  countPendingDocuments,
 } from "./db";
 import { storagePut } from "./storage";
 import { runValidation } from "./validationOrchestrator";
@@ -958,6 +989,158 @@ export const appRouter = router({
         await logAction(ctx.user.id, ctx.user.email ?? null, "USER_DELETE", undefined, `Deleted user ID: ${input.id}`);
         return { success: true };
       }),
+  }),
+
+  // ── CA Provider ─────────────────────────────────────────────────────────
+  caProvider: router({
+    list: protectedProcedure.query(async () => listCaProviders()),
+    get: protectedProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
+      return getCaProviderById(input.id);
+    }),
+    create: adminProcedure
+      .input(z.object({ name: z.string(), type: z.string(), endpoint: z.string().optional(), apiKey: z.string().optional(), config: z.string().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const id = await createCaProvider(input);
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'CA_PROVIDER_CREATE', undefined, `Created CA provider: ${input.name}`);
+        return { id };
+      }),
+    update: adminProcedure
+      .input(z.object({ id: z.number(), name: z.string().optional(), endpoint: z.string().nullable().optional(), apiKey: z.string().nullable().optional(), config: z.string().nullable().optional(), isActive: z.boolean().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const { id, ...data } = input;
+        await updateCaProvider(id, data);
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'CA_PROVIDER_UPDATE', undefined, `Updated CA provider #${id}`);
+        return { success: true };
+      }),
+    setActive: adminProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        await setActiveCaProvider(input.id);
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'CA_PROVIDER_ACTIVATE', undefined, `Activated CA provider #${input.id}`);
+        return { success: true };
+      }),
+    delete: adminProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        await deleteCaProvider(input.id);
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'CA_PROVIDER_DELETE', undefined, `Deleted CA provider #${input.id}`);
+        return { success: true };
+      }),
+  }),
+
+  // ── Signature Policies ───────────────────────────────────────────────────
+  signaturePolicy: router({
+    list: protectedProcedure.query(async ({ ctx }) => listSignaturePolicies(ctx.user.id)),
+    create: protectedProcedure
+      .input(z.object({ name: z.string(), description: z.string().optional(), sigType: z.string().optional(), hashAlgorithm: z.string().optional(), requireTimestamp: z.boolean().optional(), requireOcsp: z.boolean().optional(), tsaUrl: z.string().optional(), rules: z.string().optional(), isDefault: z.boolean().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const id = await createSignaturePolicy({ userId: ctx.user.id, ...input });
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'POLICY_CREATE', undefined, `Created signature policy: ${input.name}`);
+        return { id };
+      }),
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        await deleteSignaturePolicy(input.id, ctx.user.id);
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'POLICY_DELETE', undefined, `Deleted policy #${input.id}`);
+        return { success: true };
+      }),
+  }),
+
+  // ── Bulk Signing ─────────────────────────────────────────────────────────
+  bulkSigning: router({
+    list: protectedProcedure.query(async ({ ctx }) => listBulkSigningJobs(ctx.user.id)),
+    create: protectedProcedure
+      .input(z.object({ name: z.string().optional(), totalDocs: z.number(), certId: z.number().optional(), policyId: z.number().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const id = await createBulkSigningJob({ userId: ctx.user.id, ...input });
+        // Simulate processing
+        setTimeout(async () => {
+          await updateBulkSigningJob(id, { status: 'processing', processedDocs: 0 });
+          const processed = input.totalDocs;
+          await updateBulkSigningJob(id, { status: 'completed', processedDocs: processed, failedDocs: 0, completedAt: new Date() });
+        }, 2000);
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'BULK_SIGN_CREATE', undefined, `Created bulk signing job: ${input.name ?? 'Untitled'} (${input.totalDocs} docs)`);
+        return { id };
+      }),
+  }),
+
+  // ── S/MIME ───────────────────────────────────────────────────────────────
+  smime: router({
+    list: protectedProcedure.query(async ({ ctx }) => listSmimeKeys(ctx.user.id)),
+    generate: protectedProcedure
+      .input(z.object({ email: z.string().email(), commonName: z.string().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const { generateRsaKeyPair: genRsa, encryptPrivateKey } = await import('./keyVaultService');
+        const keyPair = await genRsa(2048);
+        // Generate self-signed cert for S/MIME
+        const { createRootCa: genCert } = await import('./internalCaService');
+        const caResult = await genCert({ commonName: input.commonName ?? input.email, organization: 'S/MIME', country: 'US', validityYears: 1 });
+        const id = await createSmimeKey({ userId: ctx.user.id, email: input.email, certPem: caResult.certPem, encryptedPrivateKey: keyPair.encryptedPrivateKey });
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'SMIME_GENERATE', undefined, `Generated S/MIME key for ${input.email}`);
+        return { id };
+      }),
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        await deleteSmimeKey(input.id, ctx.user.id);
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'SMIME_DELETE', undefined, `Deleted S/MIME key #${input.id}`);
+        return { success: true };
+      }),
+  }),
+
+  // ── Staff PKI ─────────────────────────────────────────────────────────────
+  staffPki: router({
+    list: adminProcedure.query(async () => listStaffPki()),
+    assign: adminProcedure
+      .input(z.object({ userId: z.number(), staffName: z.string(), department: z.string().optional(), jobTitle: z.string().optional(), certId: z.number().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const id = await createStaffPkiEntry(input);
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'STAFF_PKI_ASSIGN', undefined, `Assigned PKI to staff: ${input.staffName}`);
+        return { id };
+      }),
+    revoke: adminProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        await deleteStaffPkiEntry(input.id);
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'STAFF_PKI_REVOKE', undefined, `Revoked staff PKI entry #${input.id}`);
+        return { success: true };
+      }),
+  }),
+
+  // ── eIDAS Matrix ─────────────────────────────────────────────────────────
+  eidas: router({
+    list: protectedProcedure.query(async () => listEidasMatrix()),
+    upsert: adminProcedure
+      .input(z.object({ country: z.string(), level: z.string(), status: z.string(), requirements: z.string().optional(), notes: z.string().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        await upsertEidasEntry(input);
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'EIDAS_UPDATE', undefined, `Updated eIDAS entry for ${input.country}`);
+        return { success: true };
+      }),
+  }),
+
+  // ── Enhanced Dashboard ────────────────────────────────────────────────────
+  dashboardCharts: router({
+    weeklyActivity: protectedProcedure.query(async () => {
+      const [validation, signing] = await Promise.all([getWeeklyActivityData(), getSigningActivityData()]);
+      // Build 7-day array
+      const days: { date: string; validations: number; signings: number }[] = [];
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        const dateStr = d.toISOString().split('T')[0];
+        const v = validation.find((r: any) => r.date?.toISOString?.().split('T')[0] === dateStr || r.date === dateStr);
+        const s = signing.find((r: any) => r.date?.toISOString?.().split('T')[0] === dateStr || r.date === dateStr);
+        days.push({ date: dateStr, validations: Number(v?.count ?? 0), signings: Number(s?.count ?? 0) });
+      }
+      return days;
+    }),
+    statusDistribution: protectedProcedure.query(async () => {
+      const dist = await getStatusDistribution();
+      const pending = await countPendingDocuments();
+      return { ...dist, pending };
+    }),
   }),
 
   // ── Admin Settings ────────────────────────────────────────────────────────

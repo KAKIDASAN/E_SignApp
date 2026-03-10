@@ -559,3 +559,223 @@ export async function updateFeatureFlag(featureName: string, enabled: boolean, u
   if (!db) return;
   await db.update(featureFlags).set({ enabled, updatedBy }).where(eq(featureFlags.featureName, featureName));
 }
+
+// ─── CA Providers (raw SQL - new table not in drizzle schema) ────────────────
+
+export async function listCaProviders() {
+  const db = await getDb();
+  if (!db) return [];
+  const result = await db.execute("SELECT * FROM caProviders ORDER BY isActive DESC, createdAt ASC" as any);
+  return (result[0] as unknown as any[]) ?? [];
+}
+
+export async function getCaProviderById(id: number) {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.execute(`SELECT * FROM caProviders WHERE id = ${id} LIMIT 1` as any);
+  const rows = (result[0] as unknown as any[]) ?? [];
+  return rows[0] ?? null;
+}
+
+export async function createCaProvider(data: { name: string; type: string; endpoint?: string | null; apiKey?: string | null; config?: string | null }) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const result = await db.execute(`INSERT INTO caProviders (name, type, endpoint, apiKey, config) VALUES (${JSON.stringify(data.name)}, ${JSON.stringify(data.type)}, ${data.endpoint ? JSON.stringify(data.endpoint) : 'NULL'}, ${data.apiKey ? JSON.stringify(data.apiKey) : 'NULL'}, ${data.config ? JSON.stringify(data.config) : 'NULL'})` as any);
+  return (result[0] as any).insertId as number;
+}
+
+export async function updateCaProvider(id: number, data: { name?: string; endpoint?: string | null; apiKey?: string | null; config?: string | null; isActive?: boolean }) {
+  const db = await getDb();
+  if (!db) return;
+  const sets: string[] = [];
+  if (data.name !== undefined) sets.push(`name = ${JSON.stringify(data.name)}`);
+  if (data.endpoint !== undefined) sets.push(`endpoint = ${data.endpoint ? JSON.stringify(data.endpoint) : 'NULL'}`);
+  if (data.apiKey !== undefined) sets.push(`apiKey = ${data.apiKey ? JSON.stringify(data.apiKey) : 'NULL'}`);
+  if (data.config !== undefined) sets.push(`config = ${data.config ? JSON.stringify(data.config) : 'NULL'}`);
+  if (data.isActive !== undefined) sets.push(`isActive = ${data.isActive ? 1 : 0}`);
+  if (sets.length === 0) return;
+  await db.execute(`UPDATE caProviders SET ${sets.join(', ')} WHERE id = ${id}` as any);
+}
+
+export async function setActiveCaProvider(id: number) {
+  const db = await getDb();
+  if (!db) return;
+  await db.execute("UPDATE caProviders SET isActive = 0" as any);
+  await db.execute(`UPDATE caProviders SET isActive = 1 WHERE id = ${id}` as any);
+}
+
+export async function deleteCaProvider(id: number) {
+  const db = await getDb();
+  if (!db) return;
+  await db.execute(`DELETE FROM caProviders WHERE id = ${id}` as any);
+}
+
+// ─── Signature Policies ───────────────────────────────────────────────────────
+
+export async function listSignaturePolicies(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  const result = await db.execute(`SELECT * FROM signaturePolicies WHERE userId = ${userId} ORDER BY isDefault DESC, createdAt DESC` as any);
+  return (result[0] as unknown as any[]) ?? [];
+}
+
+export async function createSignaturePolicy(data: { userId: number; name: string; description?: string; sigType?: string; hashAlgorithm?: string; requireTimestamp?: boolean; requireOcsp?: boolean; tsaUrl?: string; rules?: string; isDefault?: boolean }) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  if (data.isDefault) {
+    await db.execute(`UPDATE signaturePolicies SET isDefault = 0 WHERE userId = ${data.userId}` as any);
+  }
+  const result = await db.execute(`INSERT INTO signaturePolicies (userId, name, description, sigType, hashAlgorithm, requireTimestamp, requireOcsp, tsaUrl, rules, isDefault) VALUES (${data.userId}, ${JSON.stringify(data.name)}, ${data.description ? JSON.stringify(data.description) : 'NULL'}, ${JSON.stringify(data.sigType ?? 'PKCS7')}, ${JSON.stringify(data.hashAlgorithm ?? 'SHA256')}, ${data.requireTimestamp ? 1 : 0}, ${data.requireOcsp ? 1 : 0}, ${data.tsaUrl ? JSON.stringify(data.tsaUrl) : 'NULL'}, ${data.rules ? JSON.stringify(data.rules) : 'NULL'}, ${data.isDefault ? 1 : 0})` as any);
+  return (result[0] as any).insertId as number;
+}
+
+export async function deleteSignaturePolicy(id: number, userId: number) {
+  const db = await getDb();
+  if (!db) return;
+  await db.execute(`DELETE FROM signaturePolicies WHERE id = ${id} AND userId = ${userId}` as any);
+}
+
+// ─── Bulk Signing Jobs ────────────────────────────────────────────────────────
+
+export async function listBulkSigningJobs(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  const result = await db.execute(`SELECT * FROM bulkSigningJobs WHERE userId = ${userId} ORDER BY createdAt DESC LIMIT 50` as any);
+  return (result[0] as unknown as any[]) ?? [];
+}
+
+export async function createBulkSigningJob(data: { userId: number; name?: string; totalDocs: number; certId?: number; policyId?: number }) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const result = await db.execute(`INSERT INTO bulkSigningJobs (userId, name, totalDocs, certId, policyId, status) VALUES (${data.userId}, ${data.name ? JSON.stringify(data.name) : 'NULL'}, ${data.totalDocs}, ${data.certId ?? 'NULL'}, ${data.policyId ?? 'NULL'}, 'pending')` as any);
+  return (result[0] as any).insertId as number;
+}
+
+export async function updateBulkSigningJob(id: number, data: { status?: string; processedDocs?: number; failedDocs?: number; results?: string; completedAt?: Date }) {
+  const db = await getDb();
+  if (!db) return;
+  const sets: string[] = [];
+  if (data.status) sets.push(`status = ${JSON.stringify(data.status)}`);
+  if (data.processedDocs !== undefined) sets.push(`processedDocs = ${data.processedDocs}`);
+  if (data.failedDocs !== undefined) sets.push(`failedDocs = ${data.failedDocs}`);
+  if (data.results) sets.push(`results = ${JSON.stringify(data.results)}`);
+  if (data.completedAt) sets.push(`completedAt = NOW()`);
+  if (sets.length === 0) return;
+  await db.execute(`UPDATE bulkSigningJobs SET ${sets.join(', ')} WHERE id = ${id}` as any);
+}
+
+// ─── S/MIME Keys ──────────────────────────────────────────────────────────────
+
+export async function listSmimeKeys(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  const result = await db.execute(`SELECT id, userId, email, certPem, status, createdAt FROM smimeKeys WHERE userId = ${userId} ORDER BY createdAt DESC` as any);
+  return (result[0] as unknown as any[]) ?? [];
+}
+
+export async function createSmimeKey(data: { userId: number; email: string; certPem: string; encryptedPrivateKey: string }) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const result = await db.execute(`INSERT INTO smimeKeys (userId, email, certPem, encryptedPrivateKey, status) VALUES (${data.userId}, ${JSON.stringify(data.email)}, ${JSON.stringify(data.certPem)}, ${JSON.stringify(data.encryptedPrivateKey)}, 'active')` as any);
+  return (result[0] as any).insertId as number;
+}
+
+export async function deleteSmimeKey(id: number, userId: number) {
+  const db = await getDb();
+  if (!db) return;
+  await db.execute(`DELETE FROM smimeKeys WHERE id = ${id} AND userId = ${userId}` as any);
+}
+
+// ─── Staff PKI ────────────────────────────────────────────────────────────────
+
+export async function listStaffPki() {
+  const db = await getDb();
+  if (!db) return [];
+  const result = await db.execute("SELECT sp.*, u.name as userName, u.email as userEmail, pc.commonName as certName FROM staffPki sp LEFT JOIN users u ON sp.userId = u.id LEFT JOIN pkiCertificates pc ON sp.certId = pc.id ORDER BY sp.assignedAt DESC" as any);
+  return (result[0] as unknown as any[]) ?? [];
+}
+
+export async function createStaffPkiEntry(data: { userId: number; staffName: string; department?: string; jobTitle?: string; certId?: number }) {
+  const db = await getDb();
+  if (!db) throw new Error("DB unavailable");
+  const result = await db.execute(`INSERT INTO staffPki (userId, staffName, department, jobTitle, certId, status) VALUES (${data.userId}, ${JSON.stringify(data.staffName)}, ${data.department ? JSON.stringify(data.department) : 'NULL'}, ${data.jobTitle ? JSON.stringify(data.jobTitle) : 'NULL'}, ${data.certId ?? 'NULL'}, 'active')` as any);
+  return (result[0] as any).insertId as number;
+}
+
+export async function deleteStaffPkiEntry(id: number) {
+  const db = await getDb();
+  if (!db) return;
+  await db.execute(`DELETE FROM staffPki WHERE id = ${id}` as any);
+}
+
+// ─── eIDAS Matrix ─────────────────────────────────────────────────────────────
+
+export async function listEidasMatrix() {
+  const db = await getDb();
+  if (!db) return [];
+  const result = await db.execute("SELECT * FROM eidasMatrix ORDER BY country ASC" as any);
+  return (result[0] as unknown as any[]) ?? [];
+}
+
+export async function upsertEidasEntry(data: { country: string; level: string; status: string; requirements?: string; notes?: string }) {
+  const db = await getDb();
+  if (!db) return;
+  await db.execute(`INSERT INTO eidasMatrix (country, level, status, requirements, notes) VALUES (${JSON.stringify(data.country)}, ${JSON.stringify(data.level)}, ${JSON.stringify(data.status)}, ${data.requirements ? JSON.stringify(data.requirements) : 'NULL'}, ${data.notes ? JSON.stringify(data.notes) : 'NULL'}) ON DUPLICATE KEY UPDATE level = VALUES(level), status = VALUES(status), requirements = VALUES(requirements), notes = VALUES(notes)` as any);
+}
+
+// ─── Dashboard chart data ─────────────────────────────────────────────────────
+
+export async function getWeeklyActivityData() {
+  const db = await getDb();
+  if (!db) return [];
+  const result = await db.execute(`
+    SELECT DATE(validatedAt) as date, COUNT(*) as count
+    FROM validationResults
+    WHERE validatedAt >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+    GROUP BY DATE(validatedAt)
+    ORDER BY date ASC
+  ` as any);
+  return (result[0] as unknown as any[]) ?? [];
+}
+
+export async function getSigningActivityData() {
+  const db = await getDb();
+  if (!db) return [];
+  const result = await db.execute(`
+    SELECT DATE(signedAt) as date, COUNT(*) as count
+    FROM signedDocuments
+    WHERE signedAt >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+    GROUP BY DATE(signedAt)
+    ORDER BY date ASC
+  ` as any);
+  return (result[0] as unknown as any[]) ?? [];
+}
+
+export async function getStatusDistribution() {
+  const db = await getDb();
+  if (!db) return { valid: 0, invalid: 0, partial: 0, pending: 0 };
+  const result = await db.execute(`
+    SELECT
+      SUM(CASE WHEN isValid = 1 AND overallScore >= 80 THEN 1 ELSE 0 END) as valid,
+      SUM(CASE WHEN isValid = 0 THEN 1 ELSE 0 END) as invalid,
+      SUM(CASE WHEN isValid = 1 AND overallScore < 80 THEN 1 ELSE 0 END) as partial
+    FROM validationResults
+  ` as any);
+  const row = ((result[0] as unknown as any[])[0]) ?? {};
+  return {
+    valid: Number(row.valid ?? 0),
+    invalid: Number(row.invalid ?? 0),
+    partial: Number(row.partial ?? 0),
+    pending: 0,
+  };
+}
+
+export async function countPendingDocuments() {
+  const db = await getDb();
+  if (!db) return 0;
+  const result = await db.execute(`
+    SELECT COUNT(*) as cnt FROM validationDocuments vd
+    WHERE NOT EXISTS (SELECT 1 FROM validationResults vr WHERE vr.documentId = vd.id)
+  ` as any);
+  return Number(((result[0] as unknown as any[])[0])?.cnt ?? 0);
+}

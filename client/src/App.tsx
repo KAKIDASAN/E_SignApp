@@ -24,6 +24,15 @@ import ComplianceReports from "./pages/ComplianceReports";
 import ApiKeys from "./pages/ApiKeys";
 import WebhooksPage from "./pages/WebhooksPage";
 import AdminSettings from "./pages/AdminSettings";
+import StaffPkiManagement from "./pages/StaffPkiManagement";
+import BulkSigning from "./pages/BulkSigning";
+import CsrWizard from "./pages/CsrWizard";
+import EmailSigning from "./pages/EmailSigning";
+import CertRenewal from "./pages/CertRenewal";
+import EidasMatrix from "./pages/EidasMatrix";
+import CaProvider from "./pages/CaProvider";
+import SignaturePolicies from "./pages/SignaturePolicies";
+import VerificationReport from "./pages/VerificationReport";
 
 function Router() {
   return (
@@ -37,6 +46,7 @@ function Router() {
       <Route path="/report/:documentId" component={ValidationReport} />
       <Route path="/certificate/:signatureId" component={CertificateViewer} />
       <Route path="/signature/:signatureId" component={SignatureDetails} />
+      <Route path="/verification-reports" component={VerificationReport} />
 
       {/* Key Management */}
       <Route path="/keys/generate" component={KeyGenerator} />
@@ -45,25 +55,33 @@ function Router() {
       {/* Certificate Management */}
       <Route path="/certificates" component={PkiCertificates} />
       <Route path="/certificates/ca" component={InternalCA} />
+      <Route path="/certificates/csr" component={CsrWizard} />
+      <Route path="/certificates/renewal" component={CertRenewal} />
+      <Route path="/certificates/staff" component={StaffPkiManagement} />
 
       {/* Document Signing */}
       <Route path="/sign" component={SignDocument} />
       <Route path="/signed-documents" component={SignedDocuments} />
+      <Route path="/bulk-signing" component={BulkSigning} />
 
       {/* Workflows */}
       <Route path="/workflows" component={Workflows} />
 
       {/* Compliance & Reports */}
       <Route path="/compliance" component={ComplianceReports} />
+      <Route path="/eidas" component={EidasMatrix} />
 
       {/* Integration */}
       <Route path="/api-keys" component={ApiKeys} />
       <Route path="/webhooks" component={WebhooksPage} />
+      <Route path="/email-signing" component={EmailSigning} />
 
       {/* Admin */}
       <Route path="/audit-logs" component={AuditLogs} />
       <Route path="/users" component={UserManagement} />
       <Route path="/admin/settings" component={AdminSettings} />
+      <Route path="/admin/ca-providers" component={CaProvider} />
+      <Route path="/admin/signature-policies" component={SignaturePolicies} />
 
       <Route path="/404" component={NotFound} />
       <Route component={NotFound} />

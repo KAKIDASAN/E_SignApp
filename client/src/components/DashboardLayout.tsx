@@ -27,22 +27,30 @@ import { getLoginUrl } from "@/const";
 import { useIsMobile } from "@/hooks/useMobile";
 import {
   BarChart3,
+  Building2,
   ClipboardList,
   FileCheck,
+  FileCheck2,
+  FileSearch,
   FileSignature,
   FileUp,
   Files,
   GitBranch,
+  Globe,
   Key,
   KeyRound,
   LayoutDashboard,
   LogOut,
+  Mail,
   PanelLeft,
+  RefreshCw,
   Settings,
   Shield,
   ShieldCheck,
   Users,
   Webhook,
+  Layers,
+  UserCheck,
 } from "lucide-react";
 import { CSSProperties, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
@@ -53,27 +61,42 @@ const mainMenuItems = [
   { icon: LayoutDashboard, label: "Dashboard", path: "/dashboard" },
   { icon: FileUp, label: "Upload & Validate", path: "/upload" },
   { icon: Files, label: "Validations", path: "/validations" },
+  { icon: FileSearch, label: "Verification Reports", path: "/verification-reports" },
 ];
 
 const pkiMenuItems = [
   { icon: KeyRound, label: "Key Generator", path: "/keys/generate" },
-  { icon: Key, label: "Key Vault", path: "/keys" },
-  { icon: ShieldCheck, label: "Certificates", path: "/pki/certificates" },
-  { icon: Shield, label: "Internal CA", path: "/pki/ca" },
+  { icon: Key, label: "Key Vault", path: "/keys/vault" },
+  { icon: ShieldCheck, label: "Certificates", path: "/certificates" },
+  { icon: Shield, label: "Internal CA", path: "/certificates/ca" },
+  { icon: FileCheck2, label: "CSR Wizard", path: "/certificates/csr" },
+  { icon: RefreshCw, label: "Cert Renewal", path: "/certificates/renewal" },
+  { icon: UserCheck, label: "Staff PKI", path: "/certificates/staff" },
 ];
 
 const signingMenuItems = [
   { icon: FileSignature, label: "Sign Document", path: "/sign" },
-  { icon: FileCheck, label: "Signed Documents", path: "/signed" },
+  { icon: FileCheck, label: "Signed Documents", path: "/signed-documents" },
+  { icon: Layers, label: "Bulk Signing", path: "/bulk-signing" },
   { icon: GitBranch, label: "Workflows", path: "/workflows" },
+  { icon: Mail, label: "Email Signing", path: "/email-signing" },
+];
+
+const complianceMenuItems = [
+  { icon: BarChart3, label: "Compliance Reports", path: "/compliance" },
+  { icon: Globe, label: "eIDAS Matrix", path: "/eidas" },
+];
+
+const integrationMenuItems = [
+  { icon: Key, label: "API Keys", path: "/api-keys" },
+  { icon: Webhook, label: "Webhooks", path: "/webhooks" },
 ];
 
 const adminMenuItems = [
-  { icon: BarChart3, label: "Compliance Reports", path: "/compliance" },
-  { icon: Key, label: "API Keys", path: "/api-keys" },
-  { icon: Webhook, label: "Webhooks", path: "/webhooks" },
   { icon: ClipboardList, label: "Audit Logs", path: "/audit-logs" },
   { icon: Users, label: "User Management", path: "/users" },
+  { icon: Building2, label: "CA Providers", path: "/admin/ca-providers" },
+  { icon: FileCheck2, label: "Sig. Policies", path: "/admin/signature-policies" },
   { icon: Settings, label: "Admin Settings", path: "/admin/settings" },
 ];
 
@@ -269,6 +292,58 @@ function DashboardLayoutContent({
               )}
               <SidebarMenu className="px-2">
                 {signingMenuItems.map((item) => {
+                  const isActive = location === item.path || location.startsWith(item.path + "/");
+                  return (
+                    <SidebarMenuItem key={item.path}>
+                      <SidebarMenuButton
+                        isActive={isActive}
+                        onClick={() => setLocation(item.path)}
+                        tooltip={item.label}
+                        className="h-9 font-normal"
+                      >
+                        <item.icon className={`h-4 w-4 ${isActive ? "text-sidebar-primary" : "text-sidebar-foreground/70"}`} />
+                        <span className="text-sm">{item.label}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroup>
+
+            <SidebarGroup className="mt-2">
+              {!isCollapsed && (
+                <SidebarGroupLabel className="text-sidebar-foreground/40 text-xs uppercase tracking-wider px-3 mb-1">
+                  Compliance
+                </SidebarGroupLabel>
+              )}
+              <SidebarMenu className="px-2">
+                {complianceMenuItems.map((item) => {
+                  const isActive = location === item.path || location.startsWith(item.path + "/");
+                  return (
+                    <SidebarMenuItem key={item.path}>
+                      <SidebarMenuButton
+                        isActive={isActive}
+                        onClick={() => setLocation(item.path)}
+                        tooltip={item.label}
+                        className="h-9 font-normal"
+                      >
+                        <item.icon className={`h-4 w-4 ${isActive ? "text-sidebar-primary" : "text-sidebar-foreground/70"}`} />
+                        <span className="text-sm">{item.label}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroup>
+
+            <SidebarGroup className="mt-2">
+              {!isCollapsed && (
+                <SidebarGroupLabel className="text-sidebar-foreground/40 text-xs uppercase tracking-wider px-3 mb-1">
+                  Integrations
+                </SidebarGroupLabel>
+              )}
+              <SidebarMenu className="px-2">
+                {integrationMenuItems.map((item) => {
                   const isActive = location === item.path || location.startsWith(item.path + "/");
                   return (
                     <SidebarMenuItem key={item.path}>
