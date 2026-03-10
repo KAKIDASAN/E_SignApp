@@ -122,6 +122,16 @@ import {
   updateUserRbac,
   updateLocalAuthPassword,
   upsertUser,
+  // Document Routing
+  createDocumentRouting,
+  getDocumentRoutingById,
+  listRoutingByToUser,
+  listRoutingByFromUser,
+  listAllRoutings,
+  updateRoutingStatus,
+  deleteDocumentRouting,
+  addRoutingAudit,
+  getRoutingAudit,
 } from "./db";
 import { storagePut } from "./storage";
 import { runValidation } from "./validationOrchestrator";
@@ -1843,6 +1853,237 @@ export const appRouter = router({
     revoke: protectedProcedure.input(z.object({ id: z.number() })).mutation(async () => ({ success: true })),
     delete: protectedProcedure.input(z.object({ id: z.number() })).mutation(async () => ({ success: true })),
   }),
+  // ── Document Routing ────────────────────────────────────────────────────────
+  routing: router({
+    // Send a document to an employee with a generated access key
+    sendTo: protectedProcedure
+      .input(z.object({
+        documentId: z.number().optional(),
+        documentName: z.string().min(1),
+        documentUrl: z.string().optional(),
+        toUserId: z.number(),
+        message: z.string().optional(),
+        stepNumber: z.number().default(1),
+        workflowChain: z.array(z.object({
+          userId: z.number(),
+          name: z.string(),
+          designation: z.string().optional(),
+          department: z.string().optional(),
+          order: z.number(),
+        })).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        // Generate unique access key: XXXX-XXXX-XXXX format
+        const rawKey = crypto.randomBytes(6).toString('hex').toUpperCase();
+        const accessKeyDisplay = `${rawKey.slice(0,4)}-${rawKey.slice(4,8)}-${rawKey.slice(8,12)}`;
+        const accessKeyHash = crypto.createHash('sha256').update(accessKeyDisplay).digest('hex');
+        // Fetch recipient info
+        const toUser = await getUserById(input.toUserId);
+        const routingId = await createDocumentRouting({
+          documentId: input.documentId,
+          documentName: input.documentName,
+          documentUrl: input.documentUrl,
+          fromUserId: ctx.user.id,
+          fromUserName: ctx.user.name ?? undefined,
+          fromDesignation: ctx.user.designation ?? undefined,
+          toUserId: input.toUserId,
+          toUserName: toUser?.name ?? undefined,
+          toDesignation: toUser?.designation ?? undefined,
+          toDepartment: toUser?.department ?? undefined,
+          stepNumber: input.stepNumber,
+          workflowChain: input.workflowChain,
+          accessKeyHash,
+          accessKeyDisplay,
+          message: input.message,
+        });
+        await addRoutingAudit({
+          routingId,
+          userId: ctx.user.id,
+          userName: ctx.user.name ?? undefined,
+          action: 'document_sent',
+          detail: `Document "${input.documentName}" sent to ${toUser?.name ?? 'user'} (Step ${input.stepNumber})`,
+        });
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'document_routed', input.documentId, `Sent to userId=${input.toUserId}`);
+        return { routingId, accessKeyDisplay, message: 'Document sent. Share the access key with the recipient via a secure channel.' };
+      }),
+
+    // Verify access key and mark document as viewed
+    verifyAccessKey: protectedProcedure
+      .input(z.object({ routingId: z.number(), accessKey: z.string() }))
+      .mutation(async ({ ctx, input }) => {
+        const routing = await getDocumentRoutingById(input.routingId);
+        if (!routing) throw new TRPCError({ code: 'NOT_FOUND', message: 'Routing record not found' });
+        if (routing.toUserId !== ctx.user.id) throw new TRPCError({ code: 'FORBIDDEN', message: 'This document was not sent to you' });
+        const keyHash = crypto.createHash('sha256').update(input.accessKey.trim().toUpperCase()).digest('hex');
+        if (keyHash !== routing.accessKeyHash) {
+          await addRoutingAudit({ routingId: input.routingId, userId: ctx.user.id, userName: ctx.user.name ?? undefined, action: 'key_failed', detail: 'Invalid access key entered' });
+          throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Invalid access key' });
+        }
+        if (routing.status === 'pending') {
+          await updateRoutingStatus(input.routingId, 'viewed', { viewedAt: new Date() });
+        }
+        await addRoutingAudit({ routingId: input.routingId, userId: ctx.user.id, userName: ctx.user.name ?? undefined, action: 'key_verified', detail: 'Access key verified, document unlocked' });
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'document_accessed', routing.documentId ?? undefined, `Routing #${input.routingId} accessed`);
+        return { success: true, routing };
+      }),
+
+    // Get full routing detail with audit trail (only for sender, recipient, or admin)
+    getDetail: protectedProcedure
+      .input(z.object({ routingId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const routing = await getDocumentRoutingById(input.routingId);
+        if (!routing) throw new TRPCError({ code: 'NOT_FOUND', message: 'Routing record not found' });
+        const isAdmin = ctx.user.role === 'admin';
+        if (!isAdmin && routing.fromUserId !== ctx.user.id && routing.toUserId !== ctx.user.id) {
+          throw new TRPCError({ code: 'FORBIDDEN', message: 'Access denied' });
+        }
+        const audit = await getRoutingAudit(input.routingId);
+        return { routing, audit };
+      }),
+
+    // My inbox: documents routed to me
+    myInbox: protectedProcedure.query(async ({ ctx }) => {
+      return listRoutingByToUser(ctx.user.id);
+    }),
+
+    // My sent: documents I sent
+    mySent: protectedProcedure.query(async ({ ctx }) => {
+      return listRoutingByFromUser(ctx.user.id);
+    }),
+
+    // Admin: all routings
+    listAll: adminProcedure.query(async () => {
+      return listAllRoutings();
+    }),
+
+    // Sign the document and optionally forward to next person
+    signAndForward: protectedProcedure
+      .input(z.object({
+        routingId: z.number(),
+        signatureData: z.string().optional(),
+        certSubject: z.string().optional(),
+        certSerial: z.string().optional(),
+        documentHash: z.string().optional(),
+        // Optional: forward to next person
+        forwardToUserId: z.number().optional(),
+        forwardMessage: z.string().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const routing = await getDocumentRoutingById(input.routingId);
+        if (!routing) throw new TRPCError({ code: 'NOT_FOUND', message: 'Routing record not found' });
+        if (routing.toUserId !== ctx.user.id) throw new TRPCError({ code: 'FORBIDDEN', message: 'This document was not sent to you' });
+        if (routing.status !== 'viewed' && routing.status !== 'pending') {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'Document must be viewed before signing' });
+        }
+        const docHash = input.documentHash ?? crypto.createHash('sha256').update(routing.documentName + Date.now()).digest('hex');
+        const status = input.forwardToUserId ? 'forwarded' : 'signed';
+        await updateRoutingStatus(input.routingId, status, {
+          signedAt: new Date(),
+          signatureData: input.signatureData,
+          signerCertSubject: input.certSubject,
+          signerCertSerial: input.certSerial,
+          documentHashAtSign: docHash,
+        });
+        await addRoutingAudit({ routingId: input.routingId, userId: ctx.user.id, userName: ctx.user.name ?? undefined, action: 'document_signed', detail: `Signed by ${ctx.user.name ?? 'user'} (${ctx.user.designation ?? ctx.user.rbacRole})` });
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'document_signed', routing.documentId ?? undefined, `Routing #${input.routingId} signed`);
+        let nextRoutingId: number | undefined;
+        let nextAccessKey: string | undefined;
+        // Forward to next person if requested
+        if (input.forwardToUserId) {
+          const rawKey = crypto.randomBytes(6).toString('hex').toUpperCase();
+          const accessKeyDisplay = `${rawKey.slice(0,4)}-${rawKey.slice(4,8)}-${rawKey.slice(8,12)}`;
+          const accessKeyHash = crypto.createHash('sha256').update(accessKeyDisplay).digest('hex');
+          const toUser = await getUserById(input.forwardToUserId);
+          nextRoutingId = await createDocumentRouting({
+            documentId: routing.documentId ?? undefined,
+            documentName: routing.documentName,
+            documentUrl: routing.documentUrl ?? undefined,
+            fromUserId: ctx.user.id,
+            fromUserName: ctx.user.name ?? undefined,
+            fromDesignation: ctx.user.designation ?? undefined,
+            toUserId: input.forwardToUserId,
+            toUserName: toUser?.name ?? undefined,
+            toDesignation: toUser?.designation ?? undefined,
+            toDepartment: toUser?.department ?? undefined,
+            stepNumber: (routing.stepNumber ?? 1) + 1,
+            workflowChain: routing.workflowChain,
+            accessKeyHash,
+            accessKeyDisplay,
+            message: input.forwardMessage,
+          });
+          nextAccessKey = accessKeyDisplay;
+          await addRoutingAudit({ routingId: nextRoutingId, userId: ctx.user.id, userName: ctx.user.name ?? undefined, action: 'document_forwarded', detail: `Forwarded from ${ctx.user.name ?? 'user'} to ${toUser?.name ?? 'user'}` });
+        }
+        return { success: true, status, nextRoutingId, nextAccessKey };
+      }),
+
+    // Reject a document
+    reject: protectedProcedure
+      .input(z.object({ routingId: z.number(), reason: z.string().min(1) }))
+      .mutation(async ({ ctx, input }) => {
+        const routing = await getDocumentRoutingById(input.routingId);
+        if (!routing) throw new TRPCError({ code: 'NOT_FOUND', message: 'Routing record not found' });
+        if (routing.toUserId !== ctx.user.id) throw new TRPCError({ code: 'FORBIDDEN', message: 'This document was not sent to you' });
+        await updateRoutingStatus(input.routingId, 'rejected');
+        await addRoutingAudit({ routingId: input.routingId, userId: ctx.user.id, userName: ctx.user.name ?? undefined, action: 'document_rejected', detail: `Rejected: ${input.reason}` });
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'document_rejected', routing.documentId ?? undefined, `Routing #${input.routingId} rejected: ${input.reason}`);
+        return { success: true };
+      }),
+
+    // Delete routing record (admin only)
+    delete: adminProcedure
+      .input(z.object({ routingId: z.number() }))
+      .mutation(async ({ input }) => {
+        await deleteDocumentRouting(input.routingId);
+        return { success: true };
+      }),
+  }),
+
+  // ── Employee Directory ────────────────────────────────────────────────────────
+  employees: router({
+    list: protectedProcedure
+      .input(z.object({
+        search: z.string().optional(),
+        department: z.string().optional(),
+        designation: z.string().optional(),
+        role: z.string().optional(),
+      }).optional())
+      .query(async ({ input }) => {
+        const allUsers = await getAllUsers();
+        let filtered = allUsers.filter(u => u.isLocalAuth || u.role === 'admin');
+        if (input?.search) {
+          const s = input.search.toLowerCase();
+          filtered = filtered.filter(u =>
+            (u.name ?? '').toLowerCase().includes(s) ||
+            (u.email ?? '').toLowerCase().includes(s) ||
+            (u.designation ?? '').toLowerCase().includes(s)
+          );
+        }
+        if (input?.department) filtered = filtered.filter(u => u.department === input.department);
+        if (input?.designation) filtered = filtered.filter(u => u.designation === input.designation);
+        if (input?.role) filtered = filtered.filter(u => u.rbacRole === input.role);
+        return filtered.map(u => ({
+          id: u.id,
+          name: u.name,
+          email: u.email,
+          designation: u.designation,
+          department: u.department,
+          rbacRole: u.rbacRole,
+          role: u.role,
+        }));
+      }),
+
+    // Get unique departments and designations for filter dropdowns
+    getFilterOptions: protectedProcedure.query(async () => {
+      const allUsers = await getAllUsers();
+      const deptSet = new Set(allUsers.map(u => u.department).filter(Boolean));
+      const desigSet = new Set(allUsers.map(u => u.designation).filter(Boolean));
+      const departments = Array.from(deptSet) as string[];
+      const designations = Array.from(desigSet) as string[];
+      return { departments, designations };
+    }),
+  }),
+
   // ── Staff Signing (stub) ──────────────────────────────────────────────────────
   staffSigning: router({
     getSigners: protectedProcedure.query(async () => []),

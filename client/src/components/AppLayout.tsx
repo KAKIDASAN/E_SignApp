@@ -7,7 +7,7 @@ import {
   ShieldCheck, Brain, Globe, HelpCircle, Cpu,
   PenLine, ScanSearch, History, ToggleLeft,
   Building2, Webhook, FileSignature, Layers, UserCheck, FilePlus2, Import,
-  Mail, RefreshCw, ShieldAlert, Server, Play, Inbox, GitBranch,
+  Mail, RefreshCw, ShieldAlert, Server, Play, Inbox, GitBranch, Users2, MailOpen,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
@@ -45,6 +45,8 @@ const navGroups = [
       { label: "Internal CA",          href: "/internal-ca",           icon: Building2,    permission: PERMISSIONS.INTERNAL_CA,       help: "Run your own Certificate Authority." },
       { label: "Multi-Party Workflow", href: "/workflows",             icon: UserCheck,    permission: PERMISSIONS.WORKFLOWS,         help: "Create sequential, parallel, threshold, or hierarchical signing workflows." },
       { label: "Approval Workflow",     href: "/approval-workflows",   icon: GitBranch,    permission: PERMISSIONS.APPROVAL_WORKFLOW,  help: "Multi-level sequential document signing with P12 certificates and audit trail.", isNew: true },
+      { label: "Employee Directory",    href: "/employee-directory",   icon: Users2,       permission: PERMISSIONS.EMPLOYEE_DIRECTORY, help: "Browse staff by department and designation. Route documents securely with unique access keys.", isNew: true },
+      { label: "Document Inbox",        href: "/inbox",                icon: MailOpen,     permission: PERMISSIONS.DOCUMENT_INBOX,     help: "View and sign documents routed to you. Enter your access key to unlock and review each document.", isNew: true },
       { label: "Webhooks",             href: "/webhooks",              icon: Webhook,      permission: PERMISSIONS.WEBHOOKS,          help: "Configure HTTP webhook endpoints for real-time signature event notifications." },
       { label: "Email Signing (S/MIME)",href: "/email-signing",        icon: Mail,         permission: PERMISSIONS.EMAIL_SIGNING,     help: "In-house S/MIME email signing wizard." },
       { label: "Cert Renewal",         href: "/cert-renewal",          icon: RefreshCw,    permission: PERMISSIONS.CERT_RENEWAL,      help: "Certificate expiry scanner with configurable alert thresholds." },

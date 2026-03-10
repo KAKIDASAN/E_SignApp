@@ -38,6 +38,8 @@ export const PERMISSIONS = {
   DOC_TYPES: "doc_types",
   SLA_DASHBOARD: "sla_dashboard",
   SYSTEM_LOGS: "system_logs",
+  EMPLOYEE_DIRECTORY: "employee_directory",
+  DOCUMENT_INBOX: "document_inbox",
 } as const;
 
 export type PermissionKey = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -59,6 +61,8 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<string, string[]> = {
     PERMISSIONS.WORKFLOWS,
     PERMISSIONS.APPROVAL_WORKFLOW,
     PERMISSIONS.EMAIL_SIGNING,
+    PERMISSIONS.EMPLOYEE_DIRECTORY,
+    PERMISSIONS.DOCUMENT_INBOX,
   ],
   auditor: [
     PERMISSIONS.DASHBOARD,
@@ -124,6 +128,8 @@ export const PERMISSION_LABELS: Record<string, string> = {
   doc_types: "Document Types",
   sla_dashboard: "SLA Dashboard",
   system_logs: "System Logs",
+  employee_directory: "Employee Directory",
+  document_inbox: "Document Inbox",
 };
 
 /**

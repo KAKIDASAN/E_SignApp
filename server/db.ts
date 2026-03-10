@@ -986,3 +986,213 @@ export async function getWorkflowAudit(instanceId: number): Promise<WorkflowAudi
     .where(eq(workflowAudit.instanceId, instanceId))
     .orderBy(workflowAudit.timestamp);
 }
+
+// ─── Document Routing (raw SQL — table created outside Drizzle) ───────────────
+import mysql from "mysql2/promise";
+
+async function getRawPool(): Promise<mysql.Connection> {
+  return mysql.createConnection(process.env.DATABASE_URL!);
+}
+
+export interface DocumentRouting {
+  id: number;
+  documentId: number | null;
+  documentName: string;
+  documentUrl: string | null;
+  fromUserId: number;
+  fromUserName: string | null;
+  fromDesignation: string | null;
+  toUserId: number;
+  toUserName: string | null;
+  toDesignation: string | null;
+  toDepartment: string | null;
+  stepNumber: number;
+  workflowChain: any;
+  status: "pending" | "viewed" | "signed" | "rejected" | "forwarded";
+  accessKeyHash: string;
+  accessKeyDisplay: string;
+  message: string | null;
+  sentAt: Date;
+  viewedAt: Date | null;
+  signedAt: Date | null;
+  signatureData: string | null;
+  signerCertSubject: string | null;
+  signerCertSerial: string | null;
+  documentHashAtSign: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface RoutingAudit {
+  id: number;
+  routingId: number;
+  userId: number | null;
+  userName: string | null;
+  action: string;
+  detail: string | null;
+  ipAddress: string | null;
+  createdAt: Date;
+}
+
+export async function createDocumentRouting(data: {
+  documentId?: number;
+  documentName: string;
+  documentUrl?: string;
+  fromUserId: number;
+  fromUserName?: string;
+  fromDesignation?: string;
+  toUserId: number;
+  toUserName?: string;
+  toDesignation?: string;
+  toDepartment?: string;
+  stepNumber?: number;
+  workflowChain?: any;
+  accessKeyHash: string;
+  accessKeyDisplay: string;
+  message?: string;
+}): Promise<number> {
+  const conn = await getRawPool();
+  try {
+    const [result] = await conn.execute(
+      `INSERT INTO documentRouting (documentId, documentName, documentUrl, fromUserId, fromUserName, fromDesignation, toUserId, toUserName, toDesignation, toDepartment, stepNumber, workflowChain, accessKeyHash, accessKeyDisplay, message)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        data.documentId ?? null,
+        data.documentName,
+        data.documentUrl ?? null,
+        data.fromUserId,
+        data.fromUserName ?? null,
+        data.fromDesignation ?? null,
+        data.toUserId,
+        data.toUserName ?? null,
+        data.toDesignation ?? null,
+        data.toDepartment ?? null,
+        data.stepNumber ?? 1,
+        data.workflowChain ? JSON.stringify(data.workflowChain) : null,
+        data.accessKeyHash,
+        data.accessKeyDisplay,
+        data.message ?? null,
+      ]
+    );
+    return (result as any).insertId as number;
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function getDocumentRoutingById(id: number): Promise<DocumentRouting | null> {
+  const conn = await getRawPool();
+  try {
+    const [rows] = await conn.execute(`SELECT * FROM documentRouting WHERE id = ?`, [id]);
+    const arr = rows as DocumentRouting[];
+    return arr[0] ?? null;
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function listRoutingByToUser(toUserId: number): Promise<DocumentRouting[]> {
+  const conn = await getRawPool();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT * FROM documentRouting WHERE toUserId = ? ORDER BY sentAt DESC`,
+      [toUserId]
+    );
+    return rows as DocumentRouting[];
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function listRoutingByFromUser(fromUserId: number): Promise<DocumentRouting[]> {
+  const conn = await getRawPool();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT * FROM documentRouting WHERE fromUserId = ? ORDER BY sentAt DESC`,
+      [fromUserId]
+    );
+    return rows as DocumentRouting[];
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function listAllRoutings(): Promise<DocumentRouting[]> {
+  const conn = await getRawPool();
+  try {
+    const [rows] = await conn.execute(`SELECT * FROM documentRouting ORDER BY sentAt DESC`);
+    return rows as DocumentRouting[];
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function updateRoutingStatus(
+  id: number,
+  status: "pending" | "viewed" | "signed" | "rejected" | "forwarded",
+  extra?: {
+    viewedAt?: Date;
+    signedAt?: Date;
+    signatureData?: string;
+    signerCertSubject?: string;
+    signerCertSerial?: string;
+    documentHashAtSign?: string;
+  }
+): Promise<void> {
+  const conn = await getRawPool();
+  try {
+    const fields: string[] = ["status = ?"];
+    const values: any[] = [status];
+    if (extra?.viewedAt) { fields.push("viewedAt = ?"); values.push(extra.viewedAt); }
+    if (extra?.signedAt) { fields.push("signedAt = ?"); values.push(extra.signedAt); }
+    if (extra?.signatureData) { fields.push("signatureData = ?"); values.push(extra.signatureData); }
+    if (extra?.signerCertSubject) { fields.push("signerCertSubject = ?"); values.push(extra.signerCertSubject); }
+    if (extra?.signerCertSerial) { fields.push("signerCertSerial = ?"); values.push(extra.signerCertSerial); }
+    if (extra?.documentHashAtSign) { fields.push("documentHashAtSign = ?"); values.push(extra.documentHashAtSign); }
+    values.push(id);
+    await conn.execute(`UPDATE documentRouting SET ${fields.join(", ")} WHERE id = ?`, values);
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function deleteDocumentRouting(id: number): Promise<void> {
+  const conn = await getRawPool();
+  try {
+    await conn.execute(`DELETE FROM documentRouting WHERE id = ?`, [id]);
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function addRoutingAudit(data: {
+  routingId: number;
+  userId?: number;
+  userName?: string;
+  action: string;
+  detail?: string;
+  ipAddress?: string;
+}): Promise<void> {
+  const conn = await getRawPool();
+  try {
+    await conn.execute(
+      `INSERT INTO routingAudit (routingId, userId, userName, action, detail, ipAddress) VALUES (?, ?, ?, ?, ?, ?)`,
+      [data.routingId, data.userId ?? null, data.userName ?? null, data.action, data.detail ?? null, data.ipAddress ?? null]
+    );
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function getRoutingAudit(routingId: number): Promise<RoutingAudit[]> {
+  const conn = await getRawPool();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT * FROM routingAudit WHERE routingId = ? ORDER BY createdAt ASC`,
+      [routingId]
+    );
+    return rows as RoutingAudit[];
+  } finally {
+    await conn.end();
+  }
+}

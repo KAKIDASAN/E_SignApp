@@ -104,3 +104,26 @@
 - [x] 12 vitest tests — all 42 tests passing
 - [x] Fixed require('crypto') → crypto module import in signStep
 - [x] Fixed listWorkflowInstances to support null userId for admin (fetch all)
+
+## Secure Document Routing & Employee Directory (Round 10)
+- [ ] DB: documentRouting table (id, documentId, documentName, documentUrl, fromUserId, toUserId, toDept, toDesignation, stepNumber, status, accessKeyHash, accessKeyPlain, message, sentAt, viewedAt, signedAt)
+- [ ] DB: routingAudit table (id, routingId, userId, action, detail, createdAt)
+- [ ] Run migration via direct SQL
+- [ ] Backend: routing.sendTo procedure (generate access key, store routing, add audit)
+- [ ] Backend: routing.verifyAccessKey procedure (check key, mark viewed, add audit)
+- [ ] Backend: routing.getDetail procedure (full routing with audit trail)
+- [ ] Backend: routing.myInbox procedure (documents routed to me)
+- [ ] Backend: routing.mySent procedure (documents I sent)
+- [ ] Backend: routing.signAndForward procedure (sign + optionally send to next person)
+- [ ] Backend: routing.delete procedure (admin only)
+- [ ] Backend: employees.list procedure (all users with dept/designation/role, filterable)
+- [ ] Frontend: EmployeeDirectory.tsx — searchable/filterable employee list
+- [ ] Frontend: DocumentInbox.tsx — inbox of documents routed to me, with status badges
+- [ ] Frontend: DocumentRouting.tsx — send document to employee with access key generation
+- [ ] Frontend: DocumentReview.tsx — access key auth screen + document view + sign + send-to
+- [ ] Frontend: SendToDialog component — employee picker modal with dept/designation filter
+- [ ] Update AppLayout nav: add Employee Directory, Document Inbox, Document Routing sections
+- [ ] Register all routes in App.tsx
+- [ ] Add EMPLOYEE_DIRECTORY and DOCUMENT_ROUTING permissions to permissions.ts
+- [ ] Write vitest tests for routing procedures
+- [ ] Save checkpoint

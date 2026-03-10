@@ -50,6 +50,9 @@ import SigningRules from "@/pages/SigningRules";
 import UniversalDocumentSigning from "@/pages/UniversalDocumentSigning";
 import ErrorLog from "@/pages/ErrorLog";
 import CertificateManagement from "@/pages/CertificateManagement";
+// ─── Document Routing & Employee Directory ───────────────────────────────────
+import EmployeeDirectory from "@/pages/EmployeeDirectory";
+import DocumentInbox from "@/pages/DocumentInbox";
 // ─── Approval Workflow Pages ─────────────────────────────────────────────────
 import ApprovalWorkflows from "@/pages/ApprovalWorkflows";
 import WorkflowCreate from "@/pages/WorkflowCreate";
@@ -106,6 +109,9 @@ function Router() {
       <Route path="/zoho-playground"><ProtectedRoute permission={PERMISSIONS.PLAYGROUND}><ZohoPlayground /></ProtectedRoute></Route>
       <Route path="/csr-generator"><ProtectedRoute permission={PERMISSIONS.CSR_WIZARD}><CSRGenerator /></ProtectedRoute></Route>
       <Route path="/certificate-management"><ProtectedRoute permission={PERMISSIONS.CERT_IMPORT}><CertificateManagement /></ProtectedRoute></Route>
+      {/* Document Routing & Employee Directory */}
+      <Route path="/employee-directory"><ProtectedRoute permission={PERMISSIONS.EMPLOYEE_DIRECTORY}><EmployeeDirectory /></ProtectedRoute></Route>
+      <Route path="/inbox"><ProtectedRoute permission={PERMISSIONS.DOCUMENT_INBOX}><DocumentInbox /></ProtectedRoute></Route>
       {/* Approval Workflow */}
       <Route path="/approval-workflows"><ProtectedRoute permission={PERMISSIONS.APPROVAL_WORKFLOW}><ApprovalWorkflows /></ProtectedRoute></Route>
       <Route path="/approval-workflows/create"><ProtectedRoute permission={PERMISSIONS.APPROVAL_WORKFLOW}><WorkflowCreate /></ProtectedRoute></Route>
