@@ -19,13 +19,30 @@ export const users = mysqlTable("users", {
   email: varchar("email", { length: 320 }),
   loginMethod: varchar("loginMethod", { length: 64 }),
   role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
+  // RBAC extended role: admin | signer | auditor | viewer
+  rbacRole: mysqlEnum("rbacRole", ["admin", "signer", "auditor", "viewer"]).default("viewer").notNull(),
+  designation: varchar("designation", { length: 256 }),
   department: varchar("department", { length: 128 }),
+  // JSON array of permission keys e.g. ["dashboard","sign","validate"]
+  permissions: json("permissions").$type<string[]>().default([]),
+  isLocalAuth: boolean("isLocalAuth").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
 });
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
+// ─── Local Auth (email + bcrypt password for admin-created users) ─────────────
+export const localAuth = mysqlTable("localAuth", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull().unique(),
+  passwordHash: varchar("passwordHash", { length: 256 }).notNull(),
+  mustChangePassword: boolean("mustChangePassword").default(false).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type LocalAuth = typeof localAuth.$inferSelect;
+export type InsertLocalAuth = typeof localAuth.$inferInsert;
 
 // ─── Validation Documents ─────────────────────────────────────────────────────
 export const validationDocuments = mysqlTable("validationDocuments", {

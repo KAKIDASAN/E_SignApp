@@ -5,6 +5,7 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import crypto from "crypto";
+import { ENV } from "./_core/env";
 import {
   countAuditLogs,
   countUsers,
@@ -107,6 +108,13 @@ import {
   getSigningActivityData,
   getStatusDistribution,
   countPendingDocuments,
+  // RBAC User Management
+  getUserByEmail,
+  getUserById,
+  createLocalUser,
+  updateUserRbac,
+  updateLocalAuthPassword,
+  upsertUser,
 } from "./db";
 import { storagePut } from "./storage";
 import { runValidation } from "./validationOrchestrator";
@@ -147,7 +155,22 @@ export const appRouter = router({
 
   // ── Auth ──────────────────────────────────────────────────────────────────
   auth: router({
-    me: publicProcedure.query((opts) => opts.ctx.user),
+    me: publicProcedure.query((opts) => {
+      const user = opts.ctx.user;
+      if (!user) return null;
+      // Platform owner (OWNER_OPEN_ID) and users with role='admin' always get admin rbacRole
+      const isOwner = ENV.ownerOpenId && user.openId === ENV.ownerOpenId;
+      const isAdminRole = user.role === 'admin';
+      if (isOwner || isAdminRole) {
+        return {
+          ...user,
+          rbacRole: 'admin' as const,
+          permissions: ['*'] as string[],
+          designation: user.designation ?? (isOwner ? 'Platform Owner' : 'System Administrator'),
+        };
+      }
+      return user;
+    }),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
@@ -1168,15 +1191,95 @@ export const appRouter = router({
 
   // ── Admin Settings ────────────────────────────────────────────────────────
   admin: router({
+    // Backward-compat aliases used by old AdminUsers.tsx
+    users: adminProcedure.query(async () => getAllUsers(200, 0)),
+    updateUserRole: adminProcedure
+      .input(z.object({ id: z.number(), role: z.enum(["user", "admin"]) }))
+      .mutation(async ({ ctx, input }) => {
+        await updateUserRole(input.id, input.role);
+        return { success: true };
+      }),
     listFeatureFlags: adminProcedure.query(async () => {
       return listFeatureFlags();
     }),
-
     updateFeatureFlag: adminProcedure
       .input(z.object({ featureName: z.string(), enabled: z.boolean() }))
       .mutation(async ({ ctx, input }) => {
         await updateFeatureFlag(input.featureName, input.enabled, ctx.user.id);
         await logAction(ctx.user.id, ctx.user.email ?? null, "FEATURE_FLAG_UPDATE", undefined, `Feature flag ${input.featureName} set to ${input.enabled}`);
+        return { success: true };
+      }),
+    // ── RBAC User Management ──────────────────────────────────────────────────
+    listUsers: adminProcedure.query(async () => {
+      return getAllUsers(200, 0);
+    }),
+    createUser: adminProcedure
+      .input(z.object({
+        name: z.string().min(1),
+        email: z.string().email(),
+        password: z.string().min(8),
+        designation: z.string().optional(),
+        department: z.string().optional(),
+        rbacRole: z.enum(["admin", "signer", "auditor", "viewer"]),
+        permissions: z.array(z.string()),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const bcrypt = await import("bcryptjs");
+        const existing = await getUserByEmail(input.email.toLowerCase());
+        if (existing) throw new TRPCError({ code: 'CONFLICT', message: 'A user with this email already exists' });
+        const passwordHash = await bcrypt.hash(input.password, 12);
+        const userId = await createLocalUser({
+          name: input.name,
+          email: input.email.toLowerCase(),
+          designation: input.designation,
+          department: input.department,
+          rbacRole: input.rbacRole,
+          permissions: input.permissions,
+          passwordHash,
+        });
+        await logAction(ctx.user.id, ctx.user.email ?? null, "USER_CREATE", undefined, `Admin created user ${input.email} with role ${input.rbacRole}`);
+        return { success: true, userId };
+      }),
+    updateUser: adminProcedure
+      .input(z.object({
+        id: z.number(),
+        name: z.string().min(1).optional(),
+        designation: z.string().optional(),
+        department: z.string().optional(),
+        rbacRole: z.enum(["admin", "signer", "auditor", "viewer"]).optional(),
+        permissions: z.array(z.string()).optional(),
+        newPassword: z.string().min(8).optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const { id, newPassword, name, ...rbacParams } = input;
+        await updateUserRbac(id, rbacParams);
+        if (name !== undefined) {
+          const user = await getUserById(id);
+          if (user) await upsertUser({ openId: user.openId, name });
+        }
+        if (newPassword) {
+          const bcrypt = await import("bcryptjs");
+          const hash = await bcrypt.hash(newPassword, 12);
+          await updateLocalAuthPassword(id, hash);
+        }
+        await logAction(ctx.user.id, ctx.user.email ?? null, "USER_UPDATE", undefined, `Admin updated user id=${id}`);
+        return { success: true };
+      }),
+    deleteUser: adminProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        if (input.id === ctx.user.id) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Cannot delete your own account' });
+        await deleteUser(input.id);
+        await logAction(ctx.user.id, ctx.user.email ?? null, "USER_DELETE", undefined, `Admin deleted user id=${input.id}`);
+        return { success: true };
+      }),
+    resetPassword: adminProcedure
+      .input(z.object({ id: z.number(), newPassword: z.string().min(8) }))
+      .mutation(async ({ ctx, input }) => {
+        const bcrypt = await import("bcryptjs");
+        const hash = await bcrypt.hash(input.newPassword, 12);
+        await updateLocalAuthPassword(input.id, hash);
+        await logAction(ctx.user.id, ctx.user.email ?? null, "PASSWORD_RESET", undefined, `Admin reset password for user id=${input.id}`);
         return { success: true };
       }),
   }),
@@ -1354,13 +1457,13 @@ export const appRouter = router({
   }),
   // ── BPMN (stub) ───────────────────────────────────────────────────────────────
   bpmn: router({
-    getStats: protectedProcedure.query(async () => ({ processes: 0, instances: 0, tasks: 0 })),
+    getStats: protectedProcedure.query(async () => ({ processes: 0, instances: 0, tasks: 0, activeInstances: 0, pendingTasks: 0, completedToday: 0, totalProcesses: 0 })),
     listProcesses: protectedProcedure.query(async () => []),
-    createProcess: adminProcedure.input(z.object({ name: z.string(), bpmnXml: z.string() })).mutation(async () => ({ id: 0 })),
-    startInstance: protectedProcedure.input(z.object({ processId: z.number(), variables: z.record(z.string(), z.any()).optional() })).mutation(async () => ({ id: 0 })),
+    createProcess: adminProcedure.input(z.object({ name: z.string(), bpmnXml: z.string(), description: z.string().optional() })).mutation(async () => ({ id: 0 })),
+    startInstance: protectedProcedure.input(z.object({ processId: z.number(), processMasterId: z.number().optional(), documentId: z.number().optional(), variables: z.record(z.string(), z.any()).optional() })).mutation(async () => ({ id: 0 })),
     listInstances: protectedProcedure.query(async () => []),
     getMyTasks: protectedProcedure.query(async () => []),
-    completeTask: protectedProcedure.input(z.object({ taskId: z.number(), variables: z.record(z.string(), z.any()).optional() })).mutation(async () => ({ success: true })),
+    completeTask: protectedProcedure.input(z.object({ taskId: z.number(), variables: z.record(z.string(), z.any()).optional(), actionTaken: z.string().optional(), comment: z.string().optional() })).mutation(async () => ({ success: true })),
   }),
   // ── Logs (stub) ───────────────────────────────────────────────────────────────
   logs: router({

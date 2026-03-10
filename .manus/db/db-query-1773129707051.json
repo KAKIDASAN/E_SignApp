@@ -1,0 +1,16 @@
+{
+  "query": "SELECT id, userId, passwordHash, createdAt FROM localAuth LIMIT 5;",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute SELECT id, userId, passwordHash, createdAt FROM localAuth LIMIT 5;",
+  "rows": [
+    {
+      "id": "1",
+      "userId": "180033",
+      "passwordHash": "$2b$12$ijAvH9imyXFawSYrHKpavOucQKeOFP/4r.I13opA9t/XpVd0REcFO",
+      "createdAt": "2026-03-10 07:43:35"
+    }
+  ],
+  "messages": [],
+  "stdout": "id\tuserId\tpasswordHash\tcreatedAt\n1\t180033\t$2b$12$ijAvH9imyXFawSYrHKpavOucQKeOFP/4r.I13opA9t/XpVd0REcFO\t2026-03-10 07:43:35\n",
+  "stderr": "",
+  "execution_time_ms": 1528
+}

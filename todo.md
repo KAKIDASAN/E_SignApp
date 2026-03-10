@@ -65,3 +65,20 @@
 - [x] Remove unused SQL Server engine files from TypeScript compilation (moved to _unused_engines/)
 - [x] Update App.tsx to use reference design routing with all 50+ pages (AppLayout-based, no DashboardLayout)
 - [x] Add getActive, getAll, switch procedures to caProvider router with info object mapping
+
+## RBAC & Authentication System (Round 8)
+- [x] Extend users table: designation, department, rbacRole (admin/signer/auditor/viewer), permissions (JSON), isLocalAuth
+- [x] Create localAuth table: userId, passwordHash, createdAt, updatedAt
+- [x] Add db.ts functions: getUserByEmail, getLocalAuthByUserId, createLocalUser, updateUserRbac, deleteUser, resetLocalPassword, listUsersWithAuth, ensureAdminUser
+- [x] Create server/_core/localAuth.ts: POST /api/auth/login, POST /api/auth/logout
+- [x] Register local auth routes in server/_core/index.ts
+- [x] Create default admin user on server startup (admin@esign.local / Admin@123)
+- [x] Update admin router: createUser, updateUser, deleteUser, resetPassword, listUsers procedures
+- [x] Create client/src/lib/permissions.ts: PERMISSIONS constants, ROLE_DEFAULT_PERMISSIONS, hasPermission(), ALL_PERMISSIONS, PERMISSION_LABELS
+- [x] Create client/src/components/ProtectedRoute.tsx: auth check + permission check, redirect to /login
+- [x] Create client/src/pages/Login.tsx: professional login page with email+password form
+- [x] Create client/src/pages/Unauthorized.tsx: access denied page with back navigation
+- [x] Rewrite AppLayout.tsx: permission-filtered nav, user name/designation/role in sidebar footer, redirect to /login
+- [x] Rewrite AdminUsers.tsx: full user creation form (name, email, password, designation, role, permissions), edit, delete, reset password
+- [x] Wrap all routes in App.tsx with ProtectedRoute + correct permission keys
+- [x] Fix bpmn router: getStats returns activeInstances/pendingTasks/completedToday/totalProcesses, createProcess accepts description, startInstance accepts processMasterId, completeTask accepts actionTaken

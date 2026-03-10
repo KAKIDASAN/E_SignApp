@@ -1,0 +1,74 @@
+{
+  "query": "DESCRIBE localAuth; SELECT * FROM localAuth LIMIT 5;",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute DESCRIBE localAuth; SELECT * FROM localAuth LIMIT 5;",
+  "rows": [
+    {
+      "Field": "id",
+      "Type": "int",
+      "Null": "NO",
+      "Key": "PRI",
+      "Default": "NULL",
+      "Extra": "auto_increment"
+    },
+    {
+      "Field": "userId",
+      "Type": "int",
+      "Null": "NO",
+      "Key": "UNI",
+      "Default": "NULL",
+      "Extra": ""
+    },
+    {
+      "Field": "passwordHash",
+      "Type": "varchar(256)",
+      "Null": "NO",
+      "Key": "",
+      "Default": "NULL",
+      "Extra": ""
+    },
+    {
+      "Field": "mustChangePassword",
+      "Type": "tinyint(1)",
+      "Null": "NO",
+      "Key": "",
+      "Default": "0",
+      "Extra": ""
+    },
+    {
+      "Field": "createdAt",
+      "Type": "timestamp",
+      "Null": "NO",
+      "Key": "",
+      "Default": "CURRENT_TIMESTAMP",
+      "Extra": ""
+    },
+    {
+      "Field": "updatedAt",
+      "Type": "timestamp",
+      "Null": "NO",
+      "Key": "",
+      "Default": "CURRENT_TIMESTAMP",
+      "Extra": "DEFAULT_GENERATED on update CURRENT_TIMESTAMP"
+    },
+    {
+      "Field": "id",
+      "Type": "userId",
+      "Null": "passwordHash",
+      "Key": "mustChangePassword",
+      "Default": "createdAt",
+      "Extra": "updatedAt"
+    },
+    {
+      "Field": "1",
+      "Type": "180033",
+      "Null": "$2b$12$ijAvH9imyXFawSYrHKpavOucQKeOFP/4r.I13opA9t/XpVd0REcFO",
+      "Key": "0",
+      "Default": "2026-03-10 07:43:35",
+      "Extra": "2026-03-10 07:43:35"
+    }
+  ],
+  "messages": [],
+  "stdout": "Field\tType\tNull\tKey\tDefault\tExtra\nid\tint\tNO\tPRI\tNULL\tauto_increment\nuserId\tint\tNO\tUNI\tNULL\t\npasswordHash\tvarchar(256)\tNO\t\tNULL\t\nmustChangePassword\ttinyint(1)\tNO\t\t0\t\ncreatedAt\ttimestamp\tNO\t\tCURRENT_TIMESTAMP\t\nupdatedAt\ttimestamp\tNO\t\tCURRENT_TIMESTAMP\tDEFAULT_GENERATED on update CURRENT_TIMESTAMP\nid\tuserId\tpasswordHash\tmustChangePassword\tcreatedAt\tupdatedAt\n1\t180033\t$2b$12$ijAvH9imyXFawSYrHKpavOucQKeOFP/4r.I13opA9t/XpVd0REcFO\t0\t2026-03-10 07:43:35\t2026-03-10 07:43:35\n",
+  "stderr": "",
+  "execution_time_ms": 1709
+}

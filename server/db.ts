@@ -7,11 +7,13 @@ import {
   InsertUser,
   InsertValidationDocument,
   InsertValidationResult,
+  LocalAuth,
   SignatureRecord,
   User,
   ValidationDocument,
   ValidationResult,
   auditLogs,
+  localAuth,
   signatureRecords,
   users,
   validationDocuments,
@@ -801,4 +803,102 @@ export async function getPool(): Promise<null> {
 
 export async function closeDb(): Promise<void> {
   // No-op for MySQL/Drizzle
+}
+
+// ─── RBAC User Management ─────────────────────────────────────────────────────
+
+export async function createLocalUser(params: {
+  name: string;
+  email: string;
+  designation?: string;
+  department?: string;
+  rbacRole: "admin" | "signer" | "auditor" | "viewer";
+  permissions: string[];
+  passwordHash: string;
+}): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("DB not available");
+  // Generate a unique openId for local users
+  const openId = `local_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+  const result = await db.insert(users).values({
+    openId,
+    name: params.name,
+    email: params.email,
+    designation: params.designation ?? null,
+    department: params.department ?? null,
+    rbacRole: params.rbacRole,
+    role: params.rbacRole === "admin" ? "admin" : "user",
+    permissions: params.permissions,
+    isLocalAuth: true,
+    loginMethod: "local",
+    lastSignedIn: new Date(),
+  });
+  const userId = (result[0] as any).insertId as number;
+  // Store password hash
+  await db.insert(localAuth).values({
+    userId,
+    passwordHash: params.passwordHash,
+  });
+  return userId;
+}
+
+export async function getUserByEmail(email: string): Promise<User | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  return result[0] ?? null;
+}
+
+export async function getLocalAuthByUserId(userId: number): Promise<LocalAuth | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.select().from(localAuth).where(eq(localAuth.userId, userId)).limit(1);
+  return result[0] ?? null;
+}
+
+export async function updateUserRbac(id: number, params: {
+  rbacRole?: "admin" | "signer" | "auditor" | "viewer";
+  designation?: string;
+  department?: string;
+  permissions?: string[];
+}): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  const updateSet: Record<string, unknown> = {};
+  if (params.rbacRole !== undefined) {
+    updateSet.rbacRole = params.rbacRole;
+    updateSet.role = params.rbacRole === "admin" ? "admin" : "user";
+  }
+  if (params.designation !== undefined) updateSet.designation = params.designation;
+  if (params.department !== undefined) updateSet.department = params.department;
+  if (params.permissions !== undefined) updateSet.permissions = params.permissions;
+  if (Object.keys(updateSet).length > 0) {
+    await db.update(users).set(updateSet).where(eq(users.id, id));
+  }
+}
+
+export async function updateLocalAuthPassword(userId: number, passwordHash: string): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(localAuth).set({ passwordHash, mustChangePassword: false }).where(eq(localAuth.userId, userId));
+}
+
+export async function ensureAdminUser(): Promise<void> {
+  // Called at server startup to ensure at least one admin exists
+  const db = await getDb();
+  if (!db) return;
+  const adminCount = await db.select({ count: sql<number>`count(*)` }).from(users).where(eq(users.role, "admin"));
+  if ((adminCount[0]?.count ?? 0) > 0) return;
+  // No admin exists — create default admin
+  const bcrypt = await import("bcryptjs");
+  const hash = await bcrypt.hash("Admin@123", 12);
+  await createLocalUser({
+    name: "System Administrator",
+    email: "admin@esign.local",
+    designation: "System Administrator",
+    rbacRole: "admin",
+    permissions: ["*"], // all permissions
+    passwordHash: hash,
+  });
+  console.log("[Auth] Default admin created: admin@esign.local / Admin@123");
 }

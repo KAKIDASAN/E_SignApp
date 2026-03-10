@@ -1,0 +1,20 @@
+{
+  "query": "SELECT id, name, email, rbacRole, isLocalAuth FROM users WHERE email = 'admin@esign.local'; SELECT id, userId, passwordHash FROM localAuth;",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute SELECT id, name, email, rbacRole, isLocalAuth FROM users WHERE email = 'admin@esign.local'; SELECT id, userId, passwordHash FROM localAuth;",
+  "rows": [
+    {
+      "id": "180033",
+      "name": "System Administrator",
+      "email": "admin@esign.local",
+      "rbacRole": "admin",
+      "isLocalAuth": "1"
+    }
+  ],
+  "messages": [
+    "id\tuserId\tpasswordHash",
+    "1\t180033\t$2b$12$ijAvH9imyXFawSYrHKpavOucQKeOFP/4r.I13opA9t/XpVd0REcFO"
+  ],
+  "stdout": "id\tname\temail\trbacRole\tisLocalAuth\n180033\tSystem Administrator\tadmin@esign.local\tadmin\t1\nid\tuserId\tpasswordHash\n1\t180033\t$2b$12$ijAvH9imyXFawSYrHKpavOucQKeOFP/4r.I13opA9t/XpVd0REcFO\n",
+  "stderr": "",
+  "execution_time_ms": 1757
+}
