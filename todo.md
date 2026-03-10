@@ -44,3 +44,6 @@
 - [x] Fix React setState-during-render in Home.tsx
 - [x] Fix certificates page PEM header validation
 - [x] Fix dashboard SQL query errors (created missing DB tables)
+
+## Bug Fixes (Round 4)
+- [x] Fix sidebar navigation: duplicate/overlapping menu items across groups — rewritten with exact path matching and single NavGroup component
