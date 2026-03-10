@@ -55,3 +55,6 @@
 - [x] App.tsx updated: single DashboardLayout wraps all protected routes
 - [x] DashboardLayout sidebar already has overflow-y-auto (SidebarContent)
 - [x] Active nav highlighting uses exact path matching (location === path)
+
+## Bug Fixes (Round 6)
+- [x] Definitively fix double-sidebar: root cause was extra <div> wrapper around shadcn <Sidebar> in DashboardLayoutContent; rewritten as AppSidebar + AppHeader components inside SidebarProvider, single sidebar rendered exactly once
