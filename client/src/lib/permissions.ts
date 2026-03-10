@@ -34,6 +34,7 @@ export const PERMISSIONS = {
   STAFF_PKI: "staff_pki",
   SIGNING_RULES: "signing_rules",
   WORKFLOW_DESIGNER: "workflow_designer",
+  APPROVAL_WORKFLOW: "approval_workflow",
   DOC_TYPES: "doc_types",
   SLA_DASHBOARD: "sla_dashboard",
   SYSTEM_LOGS: "system_logs",
@@ -56,6 +57,7 @@ export const ROLE_DEFAULT_PERMISSIONS: Record<string, string[]> = {
     PERMISSIONS.ADVANCED_SIGNING,
     PERMISSIONS.BULK_SIGNING,
     PERMISSIONS.WORKFLOWS,
+    PERMISSIONS.APPROVAL_WORKFLOW,
     PERMISSIONS.EMAIL_SIGNING,
   ],
   auditor: [
@@ -118,6 +120,7 @@ export const PERMISSION_LABELS: Record<string, string> = {
   staff_pki: "Staff PKI",
   signing_rules: "Signing Rules",
   workflow_designer: "Workflow Designer",
+  approval_workflow: "Approval Workflow",
   doc_types: "Document Types",
   sla_dashboard: "SLA Dashboard",
   system_logs: "System Logs",

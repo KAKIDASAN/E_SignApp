@@ -7,7 +7,7 @@ import {
   ShieldCheck, Brain, Globe, HelpCircle, Cpu,
   PenLine, ScanSearch, History, ToggleLeft,
   Building2, Webhook, FileSignature, Layers, UserCheck, FilePlus2, Import,
-  Mail, RefreshCw, ShieldAlert, Server, Play, Inbox,
+  Mail, RefreshCw, ShieldAlert, Server, Play, Inbox, GitBranch,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
@@ -44,6 +44,7 @@ const navGroups = [
       { label: "Certificate Import",   href: "/cert-import",           icon: Import,       permission: PERMISSIONS.CERT_IMPORT,       help: "Import certificates from PEM, DER, PKCS#12, and PKCS#7 formats." },
       { label: "Internal CA",          href: "/internal-ca",           icon: Building2,    permission: PERMISSIONS.INTERNAL_CA,       help: "Run your own Certificate Authority." },
       { label: "Multi-Party Workflow", href: "/workflows",             icon: UserCheck,    permission: PERMISSIONS.WORKFLOWS,         help: "Create sequential, parallel, threshold, or hierarchical signing workflows." },
+      { label: "Approval Workflow",     href: "/approval-workflows",   icon: GitBranch,    permission: PERMISSIONS.APPROVAL_WORKFLOW,  help: "Multi-level sequential document signing with P12 certificates and audit trail.", isNew: true },
       { label: "Webhooks",             href: "/webhooks",              icon: Webhook,      permission: PERMISSIONS.WEBHOOKS,          help: "Configure HTTP webhook endpoints for real-time signature event notifications." },
       { label: "Email Signing (S/MIME)",href: "/email-signing",        icon: Mail,         permission: PERMISSIONS.EMAIL_SIGNING,     help: "In-house S/MIME email signing wizard." },
       { label: "Cert Renewal",         href: "/cert-renewal",          icon: RefreshCw,    permission: PERMISSIONS.CERT_RENEWAL,      help: "Certificate expiry scanner with configurable alert thresholds." },

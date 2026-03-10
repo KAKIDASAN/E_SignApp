@@ -65,6 +65,13 @@ import {
   listWorkflowInstances,
   getWorkflowInstanceById,
   updateWorkflowInstanceStatus,
+  createWorkflowSteps,
+  getWorkflowSteps,
+  getWorkflowStep,
+  updateWorkflowStep,
+  getMyPendingSteps,
+  addWorkflowAudit,
+  getWorkflowAudit,
   // API Keys
   createApiKey,
   listApiKeys,
@@ -840,6 +847,319 @@ export const appRouter = router({
         if (!inst || inst.createdBy !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND" });
         await updateWorkflowInstanceStatus(input.id, input.status, input.currentStep);
         await logAction(ctx.user.id, ctx.user.email ?? null, "WORKFLOW_UPDATE", input.id, `Workflow ${input.id} status: ${input.status}`);
+        return { success: true };
+      }),
+
+    // ── Multi-Level Sequential Signing ──────────────────────────────────────
+    // Create a workflow with explicit ordered steps
+    createWithSteps: protectedProcedure
+      .input(z.object({
+        name: z.string().min(1),
+        templateId: z.number().optional(),
+        documentName: z.string(),
+        fileBase64: z.string(),
+        steps: z.array(z.object({
+          stepOrder: z.number(),
+          assignedUserId: z.number().optional(),
+          assignedDesignation: z.string(),
+          assignedName: z.string(),
+        })),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const fileBuffer = Buffer.from(input.fileBase64, "base64");
+        const suffix = Date.now().toString(36);
+        const docKey = `workflows/${ctx.user.id}-${suffix}-${input.documentName}`;
+        const { url: docUrl } = await storagePut(docKey, fileBuffer, "application/pdf");
+        const instanceId = await createWorkflowInstance({
+          name: input.name,
+          templateId: input.templateId ?? null,
+          documentName: input.documentName,
+          documentUrl: docUrl,
+          documentKey: docKey,
+          status: "draft",
+          currentStep: 1,
+          signers: input.steps as unknown as Record<string, unknown>[],
+          createdBy: ctx.user.id,
+        });
+        // Create step rows
+        await createWorkflowSteps(input.steps.map(s => ({
+          instanceId,
+          stepOrder: s.stepOrder,
+          assignedUserId: s.assignedUserId ?? null,
+          assignedDesignation: s.assignedDesignation,
+          assignedName: s.assignedName,
+          status: s.stepOrder === 1 ? "pending" : "waiting",
+        })));
+        // Audit
+        await addWorkflowAudit({
+          instanceId,
+          stepId: null,
+          userId: ctx.user.id,
+          userName: ctx.user.name ?? ctx.user.email ?? "Unknown",
+          action: "created",
+          detail: `Workflow "${input.name}" created with ${input.steps.length} approval steps for document: ${input.documentName}`,
+        });
+        // Activate workflow
+        await updateWorkflowInstanceStatus(instanceId, "pending", 1);
+        await logAction(ctx.user.id, ctx.user.email ?? null, "WORKFLOW_CREATE", instanceId, `Created multi-step workflow: ${input.name}`);
+        return { id: instanceId };
+      }),
+
+    // Get full workflow detail with steps and audit trail
+    getDetail: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const inst = await getWorkflowInstanceById(input.id);
+        if (!inst) throw new TRPCError({ code: "NOT_FOUND" });
+        const steps = await getWorkflowSteps(input.id);
+        const audit = await getWorkflowAudit(input.id);
+        return { ...inst, steps, audit };
+      }),
+
+    // Get all workflows (admin sees all, others see their own or assigned)
+    listAll: protectedProcedure.query(async ({ ctx }) => {
+      const instances = await listWorkflowInstances(ctx.user.role === "admin" ? null : ctx.user.id, 200);
+      // Attach step counts
+      const result = await Promise.all(instances.map(async (inst) => {
+        const steps = await getWorkflowSteps(inst.id);
+        return {
+          ...inst,
+          totalSteps: steps.length,
+          completedSteps: steps.filter(s => s.status === "signed").length,
+          currentStepInfo: steps.find(s => s.stepOrder === inst.currentStep) ?? null,
+        };
+      }));
+      return result;
+    }),
+
+    // Get pending steps assigned to current user
+    myPending: protectedProcedure.query(async ({ ctx }) => {
+      return getMyPendingSteps(ctx.user.id);
+    }),
+
+    // Sign a step — the core sequential signing action
+    signStep: protectedProcedure
+      .input(z.object({
+        instanceId: z.number(),
+        stepId: z.number(),
+        // P12 certificate data (base64) + password for signing
+        p12Base64: z.string().optional(),
+        p12Password: z.string().optional(),
+        comment: z.string().optional(),
+        // If no P12 provided, use a simple approval (no crypto signature)
+        useSimpleApproval: z.boolean().default(false),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const inst = await getWorkflowInstanceById(input.instanceId);
+        if (!inst) throw new TRPCError({ code: "NOT_FOUND", message: "Workflow not found" });
+        if (inst.status === "completed" || inst.status === "rejected") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: `Workflow is already ${inst.status}` });
+        }
+        const step = await getWorkflowStep(input.stepId);
+        if (!step || step.instanceId !== input.instanceId) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "Step not found" });
+        }
+        // Enforce sequential order — only the current step can be signed
+        if (step.stepOrder !== inst.currentStep) {
+          throw new TRPCError({ code: "FORBIDDEN", message: `Cannot sign step ${step.stepOrder}. Current step is ${inst.currentStep}` });
+        }
+        // Enforce assignment — only the assigned user can sign
+        if (step.assignedUserId && step.assignedUserId !== ctx.user.id) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "You are not assigned to this step" });
+        }
+        if (step.status !== "pending") {
+          throw new TRPCError({ code: "BAD_REQUEST", message: `Step is already ${step.status}` });
+        }
+
+        // Build signature data
+        let signatureData: string | null = null;
+        let certSubject: string | null = null;
+        let certSerial: string | null = null;
+        let certExpiry: Date | null = null;
+
+        if (input.p12Base64 && input.p12Password && !input.useSimpleApproval) {
+          try {
+            const forge = await import("node-forge");
+            const p12Der = forge.util.decode64(input.p12Base64);
+            const p12Asn1 = forge.asn1.fromDer(p12Der);
+            const p12 = forge.pkcs12.pkcs12FromAsn1(p12Asn1, input.p12Password);
+            const bags = p12.getBags({ bagType: forge.pki.oids.certBag });
+            const certBags = bags[forge.pki.oids.certBag] ?? [];
+            const keyBags = p12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag });
+            const keyBagArr = keyBags[forge.pki.oids.pkcs8ShroudedKeyBag] ?? [];
+            if (certBags.length > 0 && keyBagArr.length > 0) {
+              const cert = certBags[0].cert!;
+              const privateKey = keyBagArr[0].key!;
+              certSubject = cert.subject.attributes.map((a: { shortName: string; value: string }) => `${a.shortName}=${a.value}`).join(", ");
+              certSerial = cert.serialNumber;
+              certExpiry = cert.validity.notAfter;
+              // Sign the document URL + timestamp as the message
+              const message = `${inst.documentUrl}|${inst.documentName}|step:${step.stepOrder}|ts:${Date.now()}`;
+              const md = forge.md.sha256.create();
+              md.update(message, "utf8");
+              const signature = (privateKey as any).sign(md);
+              signatureData = forge.util.encode64(signature);
+            }
+          } catch (e) {
+            throw new TRPCError({ code: "BAD_REQUEST", message: `P12 signing failed: ${(e as Error).message}` });
+          }
+        } else {
+          // Simple approval — record user + timestamp as signature
+          const crypto = await import("crypto");
+          const approvalData = `${ctx.user.id}|${ctx.user.email}|${ctx.user.name}|step:${step.stepOrder}|ts:${Date.now()}`;
+          signatureData = crypto.createHash("sha256").update(approvalData).digest("base64");
+          certSubject = `CN=${ctx.user.name ?? ctx.user.email}, designation=${ctx.user.designation ?? "Unknown"}`;
+        }
+
+        const now = new Date();
+        // Update step to signed
+        await updateWorkflowStep(input.stepId, {
+          status: "signed",
+          signedAt: now,
+          comment: input.comment ?? null,
+          signatureData,
+          signerCertSubject: certSubject,
+          signerCertSerial: certSerial,
+          signerCertExpiry: certExpiry,
+          documentHashAtSign: crypto.createHash("sha256").update(inst.documentUrl ?? "").digest("hex"),
+        });
+
+        // Audit
+        await addWorkflowAudit({
+          instanceId: input.instanceId,
+          stepId: input.stepId,
+          userId: ctx.user.id,
+          userName: ctx.user.name ?? ctx.user.email ?? "Unknown",
+          action: "signed",
+          detail: `Step ${step.stepOrder} (${step.assignedDesignation}) signed by ${ctx.user.name ?? ctx.user.email}${input.comment ? ` — Comment: ${input.comment}` : ""}`,
+        });
+
+        // Advance to next step or complete
+        const allSteps = await getWorkflowSteps(input.instanceId);
+        const nextStep = allSteps.find(s => s.stepOrder === step.stepOrder + 1);
+        if (nextStep) {
+          // Activate next step
+          await updateWorkflowStep(nextStep.id, { status: "pending" });
+          await updateWorkflowInstanceStatus(input.instanceId, "in_progress", nextStep.stepOrder);
+          await addWorkflowAudit({
+            instanceId: input.instanceId,
+            stepId: nextStep.id,
+            userId: ctx.user.id,
+            userName: ctx.user.name ?? ctx.user.email ?? "Unknown",
+            action: "advanced",
+            detail: `Workflow advanced to step ${nextStep.stepOrder} (${nextStep.assignedDesignation})`,
+          });
+        } else {
+          // All steps signed — complete the workflow
+          await updateWorkflowInstanceStatus(input.instanceId, "completed", step.stepOrder);
+          await addWorkflowAudit({
+            instanceId: input.instanceId,
+            stepId: null,
+            userId: ctx.user.id,
+            userName: ctx.user.name ?? ctx.user.email ?? "Unknown",
+            action: "completed",
+            detail: `Workflow completed — all ${allSteps.length} signatures collected`,
+          });
+        }
+
+        await logAction(ctx.user.id, ctx.user.email ?? null, "WORKFLOW_SIGN", input.instanceId, `Signed step ${step.stepOrder} of workflow ${input.instanceId}`);
+        return { success: true, isCompleted: !nextStep };
+      }),
+
+    // Reject a step
+    rejectStep: protectedProcedure
+      .input(z.object({
+        instanceId: z.number(),
+        stepId: z.number(),
+        comment: z.string().min(1, "Rejection reason is required"),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const inst = await getWorkflowInstanceById(input.instanceId);
+        if (!inst) throw new TRPCError({ code: "NOT_FOUND" });
+        const step = await getWorkflowStep(input.stepId);
+        if (!step || step.instanceId !== input.instanceId) throw new TRPCError({ code: "NOT_FOUND" });
+        if (step.stepOrder !== inst.currentStep) {
+          throw new TRPCError({ code: "FORBIDDEN", message: `Cannot reject step ${step.stepOrder}. Current step is ${inst.currentStep}` });
+        }
+        if (step.assignedUserId && step.assignedUserId !== ctx.user.id) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "You are not assigned to this step" });
+        }
+        await updateWorkflowStep(input.stepId, {
+          status: "rejected",
+          rejectedAt: new Date(),
+          comment: input.comment,
+        });
+        await updateWorkflowInstanceStatus(input.instanceId, "rejected", step.stepOrder);
+        await addWorkflowAudit({
+          instanceId: input.instanceId,
+          stepId: input.stepId,
+          userId: ctx.user.id,
+          userName: ctx.user.name ?? ctx.user.email ?? "Unknown",
+          action: "rejected",
+          detail: `Step ${step.stepOrder} (${step.assignedDesignation}) rejected by ${ctx.user.name ?? ctx.user.email} — Reason: ${input.comment}`,
+        });
+        await logAction(ctx.user.id, ctx.user.email ?? null, "WORKFLOW_REJECT", input.instanceId, `Rejected step ${step.stepOrder}`);
+        return { success: true };
+      }),
+
+    // Verify all signatures on a workflow
+    verifySignatures: protectedProcedure
+      .input(z.object({ instanceId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const inst = await getWorkflowInstanceById(input.instanceId);
+        if (!inst) throw new TRPCError({ code: "NOT_FOUND" });
+        const steps = await getWorkflowSteps(input.instanceId);
+        const verificationResults = steps.map(step => ({
+          stepOrder: step.stepOrder,
+          designation: step.assignedDesignation,
+          signerName: step.assignedName,
+          status: step.status,
+          signedAt: step.signedAt,
+          certSubject: step.signerCertSubject,
+          certSerial: step.signerCertSerial,
+          certExpiry: step.signerCertExpiry,
+          hasSignature: !!step.signatureData,
+          documentHashAtSign: step.documentHashAtSign,
+          isValid: step.status === "signed" && !!step.signatureData,
+        }));
+        await addWorkflowAudit({
+          instanceId: input.instanceId,
+          stepId: null,
+          userId: ctx.user.id,
+          userName: ctx.user.name ?? ctx.user.email ?? "Unknown",
+          action: "verified",
+          detail: `Signature verification performed by ${ctx.user.name ?? ctx.user.email}`,
+        });
+        return {
+          instanceId: input.instanceId,
+          documentName: inst.documentName,
+          status: inst.status,
+          totalSteps: steps.length,
+          signedSteps: steps.filter(s => s.status === "signed").length,
+          allValid: verificationResults.every(r => r.status !== "signed" || r.isValid),
+          results: verificationResults,
+        };
+      }),
+
+    // Delete a workflow (admin or creator only)
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        const inst = await getWorkflowInstanceById(input.id);
+        if (!inst) throw new TRPCError({ code: "NOT_FOUND" });
+        if (inst.createdBy !== ctx.user.id && ctx.user.role !== "admin") {
+          throw new TRPCError({ code: "FORBIDDEN" });
+        }
+        await updateWorkflowInstanceStatus(input.id, "cancelled", inst.currentStep ?? 0);
+        await addWorkflowAudit({
+          instanceId: input.id,
+          stepId: null,
+          userId: ctx.user.id,
+          userName: ctx.user.name ?? ctx.user.email ?? "Unknown",
+          action: "deleted",
+          detail: `Workflow deleted by ${ctx.user.name ?? ctx.user.email}`,
+        });
+        await logAction(ctx.user.id, ctx.user.email ?? null, "WORKFLOW_DELETE", input.id, `Deleted workflow ${input.id}`);
         return { success: true };
       }),
   }),

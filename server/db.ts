@@ -288,6 +288,8 @@ import {
   SignedDocument, InsertSignedDocument, signedDocuments,
   WorkflowTemplate, InsertWorkflowTemplate, workflowTemplates,
   WorkflowInstance, InsertWorkflowInstance, workflowInstances,
+  WorkflowStep, InsertWorkflowStep, workflowSteps,
+  WorkflowAudit, InsertWorkflowAudit, workflowAudit,
   ApiKey, InsertApiKey, apiKeys,
   Webhook, InsertWebhook, webhooks,
   FeatureFlag, featureFlags,
@@ -477,9 +479,13 @@ export async function createWorkflowInstance(inst: InsertWorkflowInstance): Prom
   return (result[0] as { insertId: number }).insertId;
 }
 
-export async function listWorkflowInstances(userId: number, limit = 50): Promise<WorkflowInstance[]> {
+export async function listWorkflowInstances(userId: number | null, limit = 50): Promise<WorkflowInstance[]> {
   const db = await getDb();
   if (!db) return [];
+  if (userId === null || userId === 0) {
+    // Admin: fetch all workflows
+    return db.select().from(workflowInstances).orderBy(desc(workflowInstances.createdAt)).limit(limit);
+  }
   return db.select().from(workflowInstances).where(eq(workflowInstances.createdBy, userId)).orderBy(desc(workflowInstances.createdAt)).limit(limit);
 }
 
@@ -901,4 +907,82 @@ export async function ensureAdminUser(): Promise<void> {
     passwordHash: hash,
   });
   console.log("[Auth] Default admin created: admin@esign.local / Admin@123");
+}
+
+// ─── Workflow Steps ───────────────────────────────────────────────────────────
+export async function createWorkflowSteps(steps: InsertWorkflowStep[]): Promise<void> {
+  const db = await getDb();
+  if (!db || steps.length === 0) return;
+  await db.insert(workflowSteps).values(steps);
+}
+
+export async function getWorkflowSteps(instanceId: number): Promise<WorkflowStep[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(workflowSteps)
+    .where(eq(workflowSteps.instanceId, instanceId))
+    .orderBy(workflowSteps.stepOrder);
+}
+
+export async function getWorkflowStep(stepId: number): Promise<WorkflowStep | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db.select().from(workflowSteps).where(eq(workflowSteps.id, stepId)).limit(1);
+  return rows[0] ?? null;
+}
+
+export async function updateWorkflowStep(
+  stepId: number,
+  update: Partial<Pick<WorkflowStep, "status" | "signedAt" | "rejectedAt" | "comment" | "signatureData" | "signerCertSubject" | "signerCertSerial" | "signerCertExpiry" | "documentHashAtSign">>
+): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.update(workflowSteps).set(update as Record<string, unknown>).where(eq(workflowSteps.id, stepId));
+}
+
+export async function getMyPendingSteps(userId: number): Promise<(WorkflowStep & { instanceName: string | null; documentName: string | null; instanceStatus: string })[]> {
+  const db = await getDb();
+  if (!db) return [];
+  const rows = await db
+    .select({
+      id: workflowSteps.id,
+      instanceId: workflowSteps.instanceId,
+      stepOrder: workflowSteps.stepOrder,
+      assignedUserId: workflowSteps.assignedUserId,
+      assignedDesignation: workflowSteps.assignedDesignation,
+      assignedName: workflowSteps.assignedName,
+      status: workflowSteps.status,
+      signedAt: workflowSteps.signedAt,
+      rejectedAt: workflowSteps.rejectedAt,
+      comment: workflowSteps.comment,
+      signatureData: workflowSteps.signatureData,
+      signerCertSubject: workflowSteps.signerCertSubject,
+      signerCertSerial: workflowSteps.signerCertSerial,
+      signerCertExpiry: workflowSteps.signerCertExpiry,
+      documentHashAtSign: workflowSteps.documentHashAtSign,
+      createdAt: workflowSteps.createdAt,
+      instanceName: workflowInstances.name,
+      documentName: workflowInstances.documentName,
+      instanceStatus: workflowInstances.status,
+    })
+    .from(workflowSteps)
+    .innerJoin(workflowInstances, eq(workflowSteps.instanceId, workflowInstances.id))
+    .where(and(eq(workflowSteps.assignedUserId, userId), eq(workflowSteps.status, "pending")))
+    .orderBy(workflowSteps.createdAt);
+  return rows as (WorkflowStep & { instanceName: string | null; documentName: string | null; instanceStatus: string })[];
+}
+
+// ─── Workflow Audit ───────────────────────────────────────────────────────────
+export async function addWorkflowAudit(entry: InsertWorkflowAudit): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.insert(workflowAudit).values(entry);
+}
+
+export async function getWorkflowAudit(instanceId: number): Promise<WorkflowAudit[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(workflowAudit)
+    .where(eq(workflowAudit.instanceId, instanceId))
+    .orderBy(workflowAudit.timestamp);
 }

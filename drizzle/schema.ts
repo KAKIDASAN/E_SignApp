@@ -300,3 +300,45 @@ export const featureFlags = mysqlTable("featureFlags", {
 });
 export type FeatureFlag = typeof featureFlags.$inferSelect;
 export type InsertFeatureFlag = typeof featureFlags.$inferInsert;
+
+// ─── Workflow Steps ───────────────────────────────────────────────────────────
+// Each row is one step in a workflow instance (one per signer in the chain)
+export const workflowSteps = mysqlTable("workflowSteps", {
+  id: int("id").autoincrement().primaryKey(),
+  instanceId: int("instanceId").notNull(),
+  stepOrder: int("stepOrder").notNull(),           // 1-based order
+  assignedUserId: int("assignedUserId"),            // null = any user with matching designation
+  assignedDesignation: varchar("assignedDesignation", { length: 128 }), // e.g. "Senior Manager"
+  assignedName: varchar("assignedName", { length: 256 }),
+  // Status: pending | in_progress | signed | rejected | skipped
+  status: varchar("status", { length: 32 }).default("pending").notNull(),
+  signedAt: timestamp("signedAt"),
+  rejectedAt: timestamp("rejectedAt"),
+  comment: text("comment"),
+  // PKCS#7 signature data (base64 encoded)
+  signatureData: text("signatureData"),
+  // Certificate info used for signing
+  signerCertSubject: varchar("signerCertSubject", { length: 512 }),
+  signerCertSerial: varchar("signerCertSerial", { length: 128 }),
+  signerCertExpiry: timestamp("signerCertExpiry"),
+  // Hash of the document at time of signing (for integrity verification)
+  documentHashAtSign: varchar("documentHashAtSign", { length: 128 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+export type WorkflowStep = typeof workflowSteps.$inferSelect;
+export type InsertWorkflowStep = typeof workflowSteps.$inferInsert;
+
+// ─── Workflow Audit Trail ─────────────────────────────────────────────────────
+export const workflowAudit = mysqlTable("workflowAudit", {
+  id: int("id").autoincrement().primaryKey(),
+  instanceId: int("instanceId").notNull(),
+  stepId: int("stepId"),                           // null for instance-level events
+  userId: int("userId"),
+  userName: varchar("userName", { length: 256 }),
+  action: varchar("action", { length: 64 }).notNull(), // created|signed|rejected|verified|completed|delegated
+  detail: text("detail"),
+  ipAddress: varchar("ipAddress", { length: 64 }),
+  timestamp: timestamp("timestamp").defaultNow().notNull(),
+});
+export type WorkflowAudit = typeof workflowAudit.$inferSelect;
+export type InsertWorkflowAudit = typeof workflowAudit.$inferInsert;

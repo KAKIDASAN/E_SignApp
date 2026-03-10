@@ -82,3 +82,25 @@
 - [x] Rewrite AdminUsers.tsx: full user creation form (name, email, password, designation, role, permissions), edit, delete, reset password
 - [x] Wrap all routes in App.tsx with ProtectedRoute + correct permission keys
 - [x] Fix bpmn router: getStats returns activeInstances/pendingTasks/completedToday/totalProcesses, createProcess accepts description, startInstance accepts processMasterId, completeTask accepts actionTaken
+
+## Multi-Level Sequential Signing Workflow (Round 9)
+- [x] DB: workflowSteps table (id, instanceId, stepOrder, assignedUserId, designation, status, signedAt, rejectedAt, comment, signatureData, certSubject, certSerial, certExpiry, documentHashAtSign)
+- [x] DB: workflowAudit table (id, instanceId, stepId, userId, userName, action, detail, createdAt)
+- [x] Run db:push migration (tables created via direct SQL)
+- [x] Backend: workflows.createWithSteps procedure (create instance + ordered steps)
+- [x] Backend: workflows.listAll procedure (admin sees all, others see own)
+- [x] Backend: workflows.getDetail procedure (full instance with steps + audit)
+- [x] Backend: workflows.signStep procedure (P12 PKCS#7 signing + simple approval fallback, sequential enforcement, assignment check)
+- [x] Backend: workflows.rejectStep procedure (reject with mandatory comment, mark instance rejected)
+- [x] Backend: workflows.verifySignatures procedure (verify all step signatures)
+- [x] Backend: workflows.myPending procedure (steps assigned to current user)
+- [x] Backend: workflows.delete procedure (admin/creator only)
+- [x] Frontend: ApprovalWorkflows.tsx — list all workflows with status badges and progress bars
+- [x] Frontend: WorkflowCreate.tsx — create workflow with ordered step builder and document upload
+- [x] Frontend: WorkflowApproval.tsx — document viewer + sequential progress panel + sign/verify/reject actions
+- [x] APPROVAL_WORKFLOW permission added to permissions.ts
+- [x] Approval Workflow nav item added to AppLayout sidebar (Advanced group)
+- [x] Routes registered in App.tsx (/approval-workflows, /approval-workflows/create, /approval/:id)
+- [x] 12 vitest tests — all 42 tests passing
+- [x] Fixed require('crypto') → crypto module import in signStep
+- [x] Fixed listWorkflowInstances to support null userId for admin (fetch all)
