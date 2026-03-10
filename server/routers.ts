@@ -6,39 +6,31 @@ import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
 import {
   countAuditLogs,
-  countDocuments,
-  countDocumentsByStatus,
-  countSignatures,
   countUsers,
+  countValidationDocuments,
+  countValidationResults,
+  countValidResultsByScore,
   createAuditLog,
-  createCertificate,
-  createDocument,
-  createSignature,
-  deleteDocument,
-  deleteSignature,
-  deleteUser,
+  createSignatureRecord,
+  createValidationDocument,
+  createValidationResult,
+  deleteSignatureRecordsByValidationId,
+  deleteValidationDocument,
+  deleteValidationResult,
   getAllUsers,
-  getCertificateByUserId,
-  getDocumentById,
-  getSignaturesByDocument,
-  getUserById,
+  getSignatureRecordById,
+  getSignatureRecordsByValidationId,
+  getValidationDocumentById,
+  getValidationResultByDocumentId,
+  getValidationResultById,
   listAuditLogs,
-  listDocuments,
-  updateDocumentHash,
-  updateDocumentStatus,
+  listValidationDocuments,
+  listValidationResults,
   updateUserRole,
+  deleteUser,
 } from "./db";
-import {
-  decryptPrivateKey,
-  generateCertificateData,
-  generateFingerprint,
-  generateKeyPair,
-  generateSHA256,
-  signDocumentHash,
-  verifySignature,
-  encryptPrivateKey,
-} from "./cryptoService";
 import { storagePut } from "./storage";
+import { runValidation } from "./validationOrchestrator";
 
 // ─── Admin guard ──────────────────────────────────────────────────────────────
 const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
@@ -48,7 +40,7 @@ const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
   return next({ ctx });
 });
 
-// Helper to log audit events
+// ─── Audit helper ─────────────────────────────────────────────────────────────
 async function logAction(
   userId: number | null,
   userEmail: string | null,
@@ -85,268 +77,195 @@ export const appRouter = router({
   dashboard: router({
     stats: protectedProcedure.query(async ({ ctx }) => {
       const isAdmin = ctx.user.role === "admin";
-      const [totalDocs, totalSigs, totalUsers, totalLogs, docsByStatus] = await Promise.all([
-        countDocuments(isAdmin ? undefined : ctx.user.id),
-        countSignatures(),
+      const [totalDocs, totalValidations, totalUsers, totalLogs, scoreBreakdown] = await Promise.all([
+        countValidationDocuments(),
+        countValidationResults(),
         isAdmin ? countUsers() : Promise.resolve(0),
         isAdmin ? countAuditLogs() : Promise.resolve(0),
-        countDocumentsByStatus(),
+        countValidResultsByScore(),
       ]);
-      return { totalDocs, totalSigs, totalUsers, totalLogs, docsByStatus };
+      return { totalDocs, totalValidations, totalUsers, totalLogs, scoreBreakdown };
+    }),
+
+    recentValidations: protectedProcedure.query(async () => {
+      return listValidationResults(5, 0);
     }),
   }),
 
-  // ── Documents ─────────────────────────────────────────────────────────────
-  documents: router({
-    list: protectedProcedure
-      .input(
-        z.object({
-          status: z.string().optional(),
-          search: z.string().optional(),
-          limit: z.number().default(50),
-          offset: z.number().default(0),
-          allUsers: z.boolean().default(false),
-        })
-      )
-      .query(async ({ ctx, input }) => {
-        const userId = input.allUsers && ctx.user.role === "admin" ? undefined : ctx.user.id;
-        return listDocuments(userId, input.status, input.search, input.limit, input.offset);
-      }),
-
-    get: protectedProcedure
-      .input(z.object({ id: z.number() }))
-      .query(async ({ ctx, input }) => {
-        const doc = await getDocumentById(input.id);
-        if (!doc) throw new TRPCError({ code: "NOT_FOUND" });
-        if (doc.uploadedBy !== ctx.user.id && ctx.user.role !== "admin") {
-          throw new TRPCError({ code: "FORBIDDEN" });
-        }
-        const sigs = await getSignaturesByDocument(input.id);
-        return { ...doc, signatures: sigs };
-      }),
-
+  // ── Validation ────────────────────────────────────────────────────────────
+  validation: router({
     upload: protectedProcedure
       .input(
         z.object({
-          title: z.string().min(1),
-          description: z.string().optional(),
           fileBase64: z.string(),
           fileName: z.string(),
-          mimeType: z.string(),
           fileSize: z.number(),
         })
       )
       .mutation(async ({ ctx, input }) => {
         const fileBuffer = Buffer.from(input.fileBase64, "base64");
-        const hashValue = generateSHA256(fileBuffer);
         const suffix = Date.now().toString(36);
-        const fileKey = `documents/${ctx.user.id}-${suffix}-${input.fileName}`;
-        const { url } = await storagePut(fileKey, fileBuffer, input.mimeType);
+        const fileKey = `validation/${ctx.user.id}-${suffix}-${input.fileName}`;
+        const { url } = await storagePut(fileKey, fileBuffer, "application/pdf");
 
-        const docId = await createDocument({
-          title: input.title,
-          description: input.description,
+        const docId = await createValidationDocument({
+          filename: input.fileName,
           originalName: input.fileName,
           fileUrl: url,
           fileKey,
           fileSize: input.fileSize,
-          mimeType: input.mimeType,
-          hashValue,
-          status: "pending",
+          mimeType: "application/pdf",
           uploadedBy: ctx.user.id,
         });
 
-        await logAction(
-          ctx.user.id,
-          ctx.user.email ?? null,
-          "DOCUMENT_UPLOAD",
-          docId,
-          `Uploaded document: ${input.title} (${input.fileName})`
-        );
+        await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_UPLOAD", docId, `Uploaded PDF for validation: ${input.fileName}`);
 
-        return { id: docId, hashValue };
-      }),
+        // Run validation immediately
+        let validationId: number | null = null;
+        try {
+          const report = await runValidation(fileBuffer, input.fileName);
 
-    verify: protectedProcedure
-      .input(
-        z.object({
-          id: z.number(),
-          fileBase64: z.string(),
-        })
-      )
-      .mutation(async ({ ctx, input }) => {
-        const doc = await getDocumentById(input.id);
-        if (!doc) throw new TRPCError({ code: "NOT_FOUND" });
-
-        const fileBuffer = Buffer.from(input.fileBase64, "base64");
-        const currentHash = generateSHA256(fileBuffer);
-        const isIntact = currentHash === doc.hashValue;
-
-        await logAction(
-          ctx.user.id,
-          ctx.user.email ?? null,
-          "DOCUMENT_VERIFY",
-          doc.id,
-          `Integrity check: ${isIntact ? "PASSED" : "FAILED"} | Expected: ${doc.hashValue} | Got: ${currentHash}`,
-          isIntact ? "success" : "failure"
-        );
-
-        if (isIntact && doc.status === "pending") {
-          await updateDocumentStatus(doc.id, "verified");
-        }
-
-        return { isIntact, storedHash: doc.hashValue ?? "", currentHash };
-      }),
-
-    delete: protectedProcedure
-      .input(z.object({ id: z.number() }))
-      .mutation(async ({ ctx, input }) => {
-        const doc = await getDocumentById(input.id);
-        if (!doc) throw new TRPCError({ code: "NOT_FOUND" });
-        if (doc.uploadedBy !== ctx.user.id && ctx.user.role !== "admin") {
-          throw new TRPCError({ code: "FORBIDDEN" });
-        }
-        await deleteDocument(input.id);
-        await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_DELETE", input.id, `Deleted document: ${doc.title}`);
-        return { success: true };
-      }),
-  }),
-
-  // ── Signatures ────────────────────────────────────────────────────────────
-  signatures: router({
-    sign: protectedProcedure
-      .input(
-        z.object({
-          documentId: z.number(),
-        })
-      )
-      .mutation(async ({ ctx, input }) => {
-        const doc = await getDocumentById(input.documentId);
-        if (!doc) throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
-        if (!doc.hashValue) throw new TRPCError({ code: "BAD_REQUEST", message: "Document has no hash. Please verify first." });
-
-        let cert = await getCertificateByUserId(ctx.user.id);
-        if (!cert) {
-          // Auto-generate certificate if none exists
-          const { publicKey, privateKey } = generateKeyPair();
-          const passphrase = process.env.JWT_SECRET ?? "default-passphrase";
-          const privateKeyEnc = encryptPrivateKey(privateKey, passphrase);
-          const certData = generateCertificateData(ctx.user.id, ctx.user.name ?? "Unknown", publicKey);
-          const fingerprint = generateFingerprint(publicKey);
-          const certId = await createCertificate({
-            userId: ctx.user.id,
-            publicKey,
-            privateKeyEnc,
-            certificateData: certData,
-            fingerprint,
-            expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
+          validationId = await createValidationResult({
+            documentId: docId,
+            overallScore: report.overallScore,
+            isValid: report.isValid,
+            signerCount: report.signatures.length,
+            integrityValid: report.signatures.some((s) => s.integrityValid),
+            certTrusted: report.signatures.some((s) => s.certTrusted),
+            timestampPresent: report.signatures.some((s) => s.timestampPresent),
+            ocspStatus: report.signatures[0]?.ocspStatus ?? "unknown",
+            summary: report.summary,
+            rawReport: report as unknown as Record<string, unknown>,
+            validatedBy: ctx.user.id,
           });
-          cert = await getCertificateByUserId(ctx.user.id);
-          await logAction(ctx.user.id, ctx.user.email ?? null, "CERTIFICATE_GENERATE", undefined, `Auto-generated certificate for signing`);
+
+          // Store per-signature records
+          for (let i = 0; i < report.signatures.length; i++) {
+            const sig = report.signatures[i];
+            await createSignatureRecord({
+              validationId,
+              signerName: sig.signerName ?? null,
+              signerEmail: sig.signerEmail ?? null,
+              signerOrg: sig.signerOrg ?? null,
+              issuerName: sig.issuerName ?? null,
+              issuerOrg: sig.issuerOrg ?? null,
+              serialNumber: sig.serialNumber ?? null,
+              validFrom: sig.validFrom ? new Date(sig.validFrom) : null,
+              validTo: sig.validTo ? new Date(sig.validTo) : null,
+              sigAlgorithm: sig.sigAlgorithm ?? null,
+              keySize: sig.keySize ?? null,
+              ocspStatus: sig.ocspStatus ?? "unknown",
+              ocspUrl: sig.ocspUrl ?? null,
+              ocspCheckedAt: sig.ocspStatus !== "unknown" ? new Date() : null,
+              timestampPresent: sig.timestampPresent ?? false,
+              timestampTime: sig.timestampTime ? new Date(sig.timestampTime) : null,
+              tsaName: sig.tsaName ?? null,
+              timestampValid: sig.timestampValid ?? false,
+              integrityValid: sig.integrityValid ?? false,
+              certTrusted: sig.certTrusted ?? false,
+              certChain: sig.certChain as unknown as Record<string, unknown>[],
+              fingerprint: sig.fingerprint ?? null,
+              signatureIndex: i,
+            });
+          }
+
+          await logAction(
+            ctx.user.id,
+            ctx.user.email ?? null,
+            "DOCUMENT_VALIDATE",
+            docId,
+            `Validation complete. Score: ${report.overallScore}/100. Signatures: ${report.signatures.length}`,
+            report.isValid ? "success" : "warning"
+          );
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_VALIDATE", docId, `Validation error: ${msg}`, "failure");
+          throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: `Validation failed: ${msg}` });
         }
 
-        if (!cert) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Failed to get certificate" });
-
-        const passphrase = process.env.JWT_SECRET ?? "default-passphrase";
-        const privateKey = decryptPrivateKey(cert.privateKeyEnc, passphrase);
-        const signatureHash = signDocumentHash(doc.hashValue, privateKey);
-
-        const sigId = await createSignature({
-          documentId: input.documentId,
-          signedBy: ctx.user.id,
-          signatureHash,
-          certificateData: cert.certificateData ?? undefined,
-          signatureTime: new Date(),
-        });
-
-        await updateDocumentStatus(input.documentId, "signed");
-
-        await logAction(
-          ctx.user.id,
-          ctx.user.email ?? null,
-          "DOCUMENT_SIGN",
-          input.documentId,
-          `Document signed. Signature ID: ${sigId}`
-        );
-
-        return { signatureId: sigId, signatureHash };
+        return { documentId: docId, validationId };
       }),
 
-    getByDocument: protectedProcedure
+    getReport: protectedProcedure
       .input(z.object({ documentId: z.number() }))
-      .query(async ({ ctx, input }) => {
-        const doc = await getDocumentById(input.documentId);
+      .query(async ({ input }) => {
+        const doc = await getValidationDocumentById(input.documentId);
         if (!doc) throw new TRPCError({ code: "NOT_FOUND" });
-        if (doc.uploadedBy !== ctx.user.id && ctx.user.role !== "admin") {
-          throw new TRPCError({ code: "FORBIDDEN" });
-        }
-        return getSignaturesByDocument(input.documentId);
+        const result = await getValidationResultByDocumentId(input.documentId);
+        if (!result) throw new TRPCError({ code: "NOT_FOUND", message: "No validation result found" });
+        const signatures = await getSignatureRecordsByValidationId(result.id);
+        return { document: doc, result, signatures };
       }),
 
-    verifySignature: protectedProcedure
-      .input(z.object({ signatureId: z.number() }))
-      .query(async ({ ctx, input }) => {
-        const sig = await (async () => {
-          const { getSignatureById } = await import("./db");
-          return getSignatureById(input.signatureId);
-        })();
-        if (!sig) throw new TRPCError({ code: "NOT_FOUND" });
+    getReportById: protectedProcedure
+      .input(z.object({ validationId: z.number() }))
+      .query(async ({ input }) => {
+        const result = await getValidationResultById(input.validationId);
+        if (!result) throw new TRPCError({ code: "NOT_FOUND" });
+        const doc = await getValidationDocumentById(result.documentId);
+        const signatures = await getSignatureRecordsByValidationId(result.id);
+        return { document: doc, result, signatures };
+      }),
 
-        const doc = await getDocumentById(sig.documentId);
-        if (!doc || !doc.hashValue) return { valid: false, reason: "Document or hash not found" };
-
-        const signer = await getUserById(sig.signedBy);
-        const cert = await getCertificateByUserId(sig.signedBy);
-        if (!cert) return { valid: false, reason: "Signer certificate not found" };
-
-        const isValid = verifySignature(doc.hashValue, sig.signatureHash, cert.publicKey);
-
-        await logAction(ctx.user.id, ctx.user.email ?? null, "SIGNATURE_VERIFY", doc.id, `Signature verification: ${isValid ? "VALID" : "INVALID"}`);
-
-        return {
-          valid: isValid,
-          signer: signer ? { name: signer.name, email: signer.email } : null,
-          signatureTime: sig.signatureTime,
-          fingerprint: cert.fingerprint,
-        };
+    list: protectedProcedure
+      .input(z.object({ limit: z.number().default(50), offset: z.number().default(0), search: z.string().optional() }))
+      .query(async ({ input }) => {
+        const docs = await listValidationDocuments(undefined, input.limit, input.offset);
+        const results = await listValidationResults(input.limit, input.offset);
+        const resultMap = new Map(results.map((r) => [r.documentId, r]));
+        const merged = docs.map((doc) => {
+          const result = resultMap.get(doc.id) ?? null;
+          return {
+            id: doc.id,
+            documentId: doc.id,
+            filename: doc.filename,
+            fileSize: doc.fileSize,
+            uploadedAt: doc.createdAt,
+            overallScore: result?.overallScore ?? 0,
+            isValid: result?.isValid ?? false,
+            signerCount: result?.signerCount ?? 0,
+            validatedAt: result?.validatedAt ?? doc.createdAt,
+            hasResult: result !== null,
+          };
+        });
+        if (input.search) {
+          const q = input.search.toLowerCase();
+          return merged.filter((m) => m.filename?.toLowerCase().includes(q));
+        }
+        return merged;
       }),
 
     delete: protectedProcedure
-      .input(z.object({ id: z.number() }))
+      .input(z.object({ documentId: z.number() }))
       .mutation(async ({ ctx, input }) => {
-        if (ctx.user.role !== "admin") throw new TRPCError({ code: "FORBIDDEN" });
-        await deleteSignature(input.id);
-        await logAction(ctx.user.id, ctx.user.email ?? null, "SIGNATURE_DELETE", undefined, `Deleted signature ID: ${input.id}`);
+        const doc = await getValidationDocumentById(input.documentId);
+        if (!doc) throw new TRPCError({ code: "NOT_FOUND" });
+        const result = await getValidationResultByDocumentId(input.documentId);
+        if (result) {
+          await deleteSignatureRecordsByValidationId(result.id);
+          await deleteValidationResult(result.id);
+        }
+        await deleteValidationDocument(input.documentId);
+        await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_DELETE", input.documentId, `Deleted validation document: ${doc.filename}`);
         return { success: true };
       }),
   }),
 
-  // ── Certificates ──────────────────────────────────────────────────────────
-  certificates: router({
-    getMine: protectedProcedure.query(async ({ ctx }) => {
-      const cert = await getCertificateByUserId(ctx.user.id);
-      return cert ?? null;
-    }),
+  // ── Signature Details ──────────────────────────────────────────────────────
+  signatures: router({
+    getById: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .query(async ({ input }) => {
+        const sig = await getSignatureRecordById(input.id);
+        if (!sig) throw new TRPCError({ code: "NOT_FOUND" });
+        return sig;
+      }),
 
-    generate: protectedProcedure.mutation(async ({ ctx }) => {
-      const { publicKey, privateKey } = generateKeyPair();
-      const passphrase = process.env.JWT_SECRET ?? "default-passphrase";
-      const privateKeyEnc = encryptPrivateKey(privateKey, passphrase);
-      const certData = generateCertificateData(ctx.user.id, ctx.user.name ?? "Unknown", publicKey);
-      const fingerprint = generateFingerprint(publicKey);
-
-      const certId = await createCertificate({
-        userId: ctx.user.id,
-        publicKey,
-        privateKeyEnc,
-        certificateData: certData,
-        fingerprint,
-        expiresAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
-      });
-
-      await logAction(ctx.user.id, ctx.user.email ?? null, "CERTIFICATE_GENERATE", undefined, `Generated new certificate. ID: ${certId}`);
-      return { id: certId, fingerprint };
-    }),
+    getByValidation: protectedProcedure
+      .input(z.object({ validationId: z.number() }))
+      .query(async ({ input }) => {
+        return getSignatureRecordsByValidationId(input.validationId);
+      }),
   }),
 
   // ── Audit Logs ────────────────────────────────────────────────────────────

@@ -176,3 +176,21 @@
     }
   }
 }
+/* ── Validation Platform Custom Utilities ─────────────────────────────────── */
+
+/* Score ring animation */
+@keyframes score-fill {
+  from { stroke-dashoffset: 283; }
+  to { stroke-dashoffset: var(--target-offset); }
+}
+.score-ring-circle {
+  animation: score-fill 1.2s ease-out forwards;
+}
+
+/* Status badge colors */
+.badge-valid   { background: oklch(0.55 0.18 160 / 0.15); color: oklch(0.75 0.18 160); border: 1px solid oklch(0.55 0.18 160 / 0.30); }
+.badge-invalid { background: oklch(0.55 0.22 25 / 0.15);  color: oklch(0.75 0.22 25);  border: 1px solid oklch(0.55 0.22 25 / 0.30); }
+.badge-warning { background: oklch(0.65 0.18 85 / 0.15);  color: oklch(0.80 0.18 85);  border: 1px solid oklch(0.65 0.18 85 / 0.30); }
+.badge-unknown { background: oklch(0.40 0.02 250 / 0.30); color: oklch(0.65 0.02 250); border: 1px solid oklch(0.40 0.02 250 / 0.40); }
+.badge-good    { background: oklch(0.55 0.18 160 / 0.15); color: oklch(0.75 0.18 160); border: 1px solid oklch(0.55 0.18 160 / 0.30); }
+.badge-revoked { background: oklch(0.55 0.22 25 / 0.15);  color: oklch(0.75 0.22 25);  border: 1px solid oklch(0.55 0.22 25 / 0.30); }

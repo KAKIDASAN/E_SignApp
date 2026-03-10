@@ -1,169 +1,176 @@
 import DashboardLayout from "@/components/DashboardLayout";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { trpc } from "@/lib/trpc";
 import { useAuth } from "@/_core/hooks/useAuth";
-import { format } from "date-fns";
-import { Activity, ClipboardList, Loader2, Search, Shield } from "lucide-react";
+import {
+  ClipboardList, Search, Upload, Shield, Trash2, User, Filter, LogIn, LogOut
+} from "lucide-react";
 import { useState } from "react";
-import { useLocation } from "wouter";
 
-const actionColors: Record<string, string> = {
-  DOCUMENT_UPLOAD: "bg-blue-100 text-blue-800 border-blue-200",
-  DOCUMENT_VERIFY: "bg-purple-100 text-purple-800 border-purple-200",
-  DOCUMENT_SIGN: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  DOCUMENT_DELETE: "bg-red-100 text-red-800 border-red-200",
-  SIGNATURE_VERIFY: "bg-indigo-100 text-indigo-800 border-indigo-200",
-  SIGNATURE_DELETE: "bg-red-100 text-red-800 border-red-200",
-  CERTIFICATE_GENERATE: "bg-yellow-100 text-yellow-800 border-yellow-200",
-  USER_ROLE_UPDATE: "bg-orange-100 text-orange-800 border-orange-200",
-  USER_DELETE: "bg-red-100 text-red-800 border-red-200",
+const ACTION_ICONS: Record<string, React.ElementType> = {
+  DOCUMENT_UPLOAD: Upload,
+  DOCUMENT_VALIDATE: Shield,
+  DOCUMENT_DELETE: Trash2,
+  USER_LOGIN: LogIn,
+  USER_LOGOUT: LogOut,
+  USER_ROLE_UPDATE: User,
+  USER_DELETE: Trash2,
 };
 
-const statusColors: Record<string, string> = {
-  success: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  failure: "bg-red-100 text-red-800 border-red-200",
-  warning: "bg-yellow-100 text-yellow-800 border-yellow-200",
-};
-
-export default function AuditLogs() {
-  return (
-    <DashboardLayout>
-      <AuditLogsContent />
-    </DashboardLayout>
-  );
+function StatusDot({ status }: { status: string }) {
+  if (status === "success") return <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block flex-shrink-0" />;
+  if (status === "failure") return <span className="w-2 h-2 rounded-full bg-red-500 inline-block flex-shrink-0" />;
+  return <span className="w-2 h-2 rounded-full bg-amber-500 inline-block flex-shrink-0" />;
 }
 
-function AuditLogsContent() {
+export default function AuditLogs() {
   const { user } = useAuth();
-  const [, setLocation] = useLocation();
   const isAdmin = user?.role === "admin";
   const [search, setSearch] = useState("");
-  const [allUsers, setAllUsers] = useState(isAdmin);
+  const [actionFilter, setActionFilter] = useState<string>("all");
+  const [showAllUsers, setShowAllUsers] = useState(false);
 
-  const { data: logs, isLoading } = trpc.auditLogs.list.useQuery({
-    action: search || undefined,
-    allUsers,
+  const { data, isLoading } = trpc.auditLogs.list.useQuery({
+    action: actionFilter !== "all" ? actionFilter : undefined,
+    allUsers: showAllUsers && isAdmin,
     limit: 200,
   });
 
-  const filteredLogs = logs?.filter((log) =>
-    !search ||
-    log.action.toLowerCase().includes(search.toLowerCase()) ||
-    log.details?.toLowerCase().includes(search.toLowerCase()) ||
-    log.userEmail?.toLowerCase().includes(search.toLowerCase())
-  ) ?? [];
+  const filtered = data?.filter((log) => {
+    if (!search) return true;
+    const q = search.toLowerCase();
+    return (
+      log.action?.toLowerCase().includes(q) ||
+      log.details?.toLowerCase().includes(q) ||
+      log.userEmail?.toLowerCase().includes(q)
+    );
+  }) ?? [];
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <DashboardLayout>
+      <div className="p-6 space-y-6">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <Shield className="h-6 w-6 text-primary" />
-            Audit Logs
-          </h1>
-          <p className="text-muted-foreground text-sm mt-1">
-            Complete audit trail of all system operations
+          <h1 className="text-2xl font-bold text-foreground">Audit Logs</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Complete trace of all validation actions and system events
           </p>
         </div>
-      </div>
 
-      <Card>
-        <CardHeader className="pb-4">
-          <div className="flex flex-col sm:flex-row gap-3">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search by action, user, or details..."
-                className="pl-9"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-            {isAdmin && (
-              <Button
-                variant={allUsers ? "default" : "outline"}
-                onClick={() => setAllUsers(!allUsers)}
-                className="shrink-0"
-              >
-                {allUsers ? "All Users" : "My Logs"}
-              </Button>
-            )}
+        {/* Filters */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-48 max-w-sm">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Input
+              placeholder="Search logs..."
+              className="pl-9 bg-card border-border"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
           </div>
-        </CardHeader>
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="p-8 text-center">
-              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground mx-auto" />
-            </div>
-          ) : filteredLogs.length === 0 ? (
-            <div className="p-12 text-center">
-              <ClipboardList className="h-12 w-12 text-muted-foreground/30 mx-auto mb-4" />
-              <p className="text-muted-foreground font-medium">No audit logs found</p>
-              <p className="text-sm text-muted-foreground mt-1">
-                Actions will appear here as you use the platform
-              </p>
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-muted/30">
-                  <TableHead>Timestamp</TableHead>
-                  <TableHead>Action</TableHead>
-                  <TableHead className="hidden md:table-cell">User</TableHead>
-                  <TableHead className="hidden lg:table-cell">Details</TableHead>
-                  <TableHead>Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredLogs.map((log) => (
-                  <TableRow key={log.id} className="hover:bg-muted/20">
-                    <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-                      {format(new Date(log.createdAt), "MMM dd, HH:mm:ss")}
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        className={`${actionColors[log.action] ?? "bg-gray-100 text-gray-800 border-gray-200"} border text-xs font-mono`}
-                      >
-                        {log.action}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="hidden md:table-cell text-xs text-muted-foreground">
-                      {log.userEmail ?? `User #${log.userId}`}
-                    </TableCell>
-                    <TableCell className="hidden lg:table-cell text-xs text-muted-foreground max-w-[300px]">
-                      <span className="truncate block">{log.details ?? "—"}</span>
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        className={`${statusColors[log.status] ?? statusColors.success} border text-xs capitalize`}
-                      >
-                        {log.status}
-                      </Badge>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
 
-      {filteredLogs.length > 0 && (
-        <p className="text-xs text-muted-foreground text-right">
-          Showing {filteredLogs.length} log entries
-        </p>
-      )}
-    </div>
+          <Select value={actionFilter} onValueChange={setActionFilter}>
+            <SelectTrigger className="w-52 bg-card border-border">
+              <Filter className="w-4 h-4 mr-2 text-muted-foreground" />
+              <SelectValue placeholder="Filter by action" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Actions</SelectItem>
+              <SelectItem value="DOCUMENT_UPLOAD">Document Upload</SelectItem>
+              <SelectItem value="DOCUMENT_VALIDATE">Document Validate</SelectItem>
+              <SelectItem value="DOCUMENT_DELETE">Document Delete</SelectItem>
+              <SelectItem value="USER_LOGIN">User Login</SelectItem>
+              <SelectItem value="USER_LOGOUT">User Logout</SelectItem>
+            </SelectContent>
+          </Select>
+
+          {isAdmin && (
+            <Button
+              variant={showAllUsers ? "default" : "outline"}
+              size="sm"
+              onClick={() => setShowAllUsers(!showAllUsers)}
+              className="gap-2"
+            >
+              <User className="w-4 h-4" />
+              {showAllUsers ? "All Users" : "My Logs"}
+            </Button>
+          )}
+
+          <span className="text-xs text-muted-foreground ml-auto">
+            {filtered.length} event{filtered.length !== 1 ? "s" : ""}
+          </span>
+        </div>
+
+        <Card className="bg-card border-border">
+          <CardContent className="p-0">
+            {isLoading ? (
+              <div className="p-6 space-y-3">
+                {[1, 2, 3, 4, 5].map((i) => (
+                  <div key={i} className="h-12 rounded-lg bg-muted animate-pulse" />
+                ))}
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="text-center py-16">
+                <ClipboardList className="w-12 h-12 text-muted-foreground/30 mx-auto mb-3" />
+                <p className="text-foreground font-medium">No audit logs found</p>
+                <p className="text-sm text-muted-foreground mt-1">
+                  {search || actionFilter !== "all"
+                    ? "Try adjusting your filters"
+                    : "Actions will appear here as you use the platform"}
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-border">
+                <div className="grid grid-cols-12 gap-3 px-4 py-2.5 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  <div className="col-span-1">St</div>
+                  <div className="col-span-3">Action</div>
+                  <div className="col-span-4">Details</div>
+                  <div className="col-span-2">User</div>
+                  <div className="col-span-2">Time</div>
+                </div>
+
+                {filtered.map((log) => {
+                  const Icon = ACTION_ICONS[log.action ?? ""] ?? ClipboardList;
+                  return (
+                    <div key={log.id} className="grid grid-cols-12 gap-3 px-4 py-3 items-center hover:bg-muted/30 transition-colors">
+                      <div className="col-span-1 flex items-center">
+                        <StatusDot status={log.status ?? "success"} />
+                      </div>
+                      <div className="col-span-3 flex items-center gap-2 min-w-0">
+                        <div className="w-7 h-7 rounded-lg bg-primary/10 border border-primary/20 flex items-center justify-center flex-shrink-0">
+                          <Icon className="w-3.5 h-3.5 text-primary" />
+                        </div>
+                        <span className="text-xs font-mono text-foreground truncate">{log.action}</span>
+                      </div>
+                      <div className="col-span-4 min-w-0">
+                        <p className="text-xs text-muted-foreground truncate" title={log.details ?? ""}>
+                          {log.details ?? "—"}
+                        </p>
+                        {log.documentId && (
+                          <p className="text-xs text-muted-foreground/60">Doc #{log.documentId}</p>
+                        )}
+                      </div>
+                      <div className="col-span-2 min-w-0">
+                        <p className="text-xs text-muted-foreground truncate">{log.userEmail ?? "—"}</p>
+                      </div>
+                      <div className="col-span-2">
+                        <p className="text-xs text-muted-foreground whitespace-nowrap">
+                          {new Date(log.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        </p>
+                        <p className="text-xs text-muted-foreground/60">
+                          {new Date(log.createdAt).toLocaleDateString()}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </DashboardLayout>
   );
 }

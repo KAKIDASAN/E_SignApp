@@ -6,8 +6,12 @@ import {
   timestamp,
   varchar,
   bigint,
+  float,
+  boolean,
+  json,
 } from "drizzle-orm/mysql-core";
 
+// ─── Users ────────────────────────────────────────────────────────────────────
 export const users = mysqlTable("users", {
   id: int("id").autoincrement().primaryKey(),
   openId: varchar("openId", { length: 64 }).notNull().unique(),
@@ -20,44 +24,75 @@ export const users = mysqlTable("users", {
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   lastSignedIn: timestamp("lastSignedIn").defaultNow().notNull(),
 });
-
 export type User = typeof users.$inferSelect;
 export type InsertUser = typeof users.$inferInsert;
 
-export const documents = mysqlTable("documents", {
+// ─── Validation Documents ─────────────────────────────────────────────────────
+export const validationDocuments = mysqlTable("validationDocuments", {
   id: int("id").autoincrement().primaryKey(),
-  title: varchar("title", { length: 512 }).notNull(),
+  filename: varchar("filename", { length: 512 }).notNull(),
   originalName: varchar("originalName", { length: 512 }),
   fileUrl: text("fileUrl").notNull(),
   fileKey: varchar("fileKey", { length: 512 }).notNull(),
   fileSize: bigint("fileSize", { mode: "number" }),
   mimeType: varchar("mimeType", { length: 128 }),
-  hashValue: varchar("hashValue", { length: 64 }),
-  status: mysqlEnum("status", ["pending", "verified", "signed", "rejected"]).default("pending").notNull(),
-  uploadedBy: int("uploadedBy").notNull(),
-  description: text("description"),
+  uploadedBy: int("uploadedBy"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
-  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
+export type ValidationDocument = typeof validationDocuments.$inferSelect;
+export type InsertValidationDocument = typeof validationDocuments.$inferInsert;
 
-export type Document = typeof documents.$inferSelect;
-export type InsertDocument = typeof documents.$inferInsert;
-
-export const signatures = mysqlTable("signatures", {
+// ─── Validation Results ───────────────────────────────────────────────────────
+export const validationResults = mysqlTable("validationResults", {
   id: int("id").autoincrement().primaryKey(),
   documentId: int("documentId").notNull(),
-  signedBy: int("signedBy").notNull(),
-  signatureHash: text("signatureHash").notNull(),
-  certificateData: text("certificateData"),
-  signedDocumentUrl: text("signedDocumentUrl"),
-  signedDocumentKey: varchar("signedDocumentKey", { length: 512 }),
-  signatureTime: timestamp("signatureTime").defaultNow().notNull(),
+  overallScore: int("overallScore").default(0).notNull(),
+  isValid: boolean("isValid").default(false).notNull(),
+  signerCount: int("signerCount").default(0).notNull(),
+  integrityValid: boolean("integrityValid").default(false).notNull(),
+  certTrusted: boolean("certTrusted").default(false).notNull(),
+  timestampPresent: boolean("timestampPresent").default(false).notNull(),
+  ocspStatus: varchar("ocspStatus", { length: 32 }),
+  summary: text("summary"),
+  rawReport: json("rawReport"),
+  validatedAt: timestamp("validatedAt").defaultNow().notNull(),
+  validatedBy: int("validatedBy"),
+});
+export type ValidationResult = typeof validationResults.$inferSelect;
+export type InsertValidationResult = typeof validationResults.$inferInsert;
+
+// ─── Signature Records ────────────────────────────────────────────────────────
+export const signatureRecords = mysqlTable("signatureRecords", {
+  id: int("id").autoincrement().primaryKey(),
+  validationId: int("validationId").notNull(),
+  signerName: varchar("signerName", { length: 512 }),
+  signerEmail: varchar("signerEmail", { length: 320 }),
+  signerOrg: varchar("signerOrg", { length: 512 }),
+  issuerName: varchar("issuerName", { length: 512 }),
+  issuerOrg: varchar("issuerOrg", { length: 512 }),
+  serialNumber: varchar("serialNumber", { length: 256 }),
+  validFrom: timestamp("validFrom"),
+  validTo: timestamp("validTo"),
+  sigAlgorithm: varchar("sigAlgorithm", { length: 128 }),
+  keySize: int("keySize"),
+  ocspStatus: varchar("ocspStatus", { length: 32 }).default("unknown"),
+  ocspUrl: varchar("ocspUrl", { length: 1024 }),
+  ocspCheckedAt: timestamp("ocspCheckedAt"),
+  timestampPresent: boolean("timestampPresent").default(false).notNull(),
+  timestampTime: timestamp("timestampTime"),
+  tsaName: varchar("tsaName", { length: 512 }),
+  timestampValid: boolean("timestampValid").default(false).notNull(),
+  integrityValid: boolean("integrityValid").default(false).notNull(),
+  certTrusted: boolean("certTrusted").default(false).notNull(),
+  certChain: json("certChain"),
+  fingerprint: varchar("fingerprint", { length: 128 }),
+  signatureIndex: int("signatureIndex").default(0).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
+export type SignatureRecord = typeof signatureRecords.$inferSelect;
+export type InsertSignatureRecord = typeof signatureRecords.$inferInsert;
 
-export type Signature = typeof signatures.$inferSelect;
-export type InsertSignature = typeof signatures.$inferInsert;
-
+// ─── Audit Logs ───────────────────────────────────────────────────────────────
 export const auditLogs = mysqlTable("auditLogs", {
   id: int("id").autoincrement().primaryKey(),
   userId: int("userId"),
@@ -69,20 +104,5 @@ export const auditLogs = mysqlTable("auditLogs", {
   status: mysqlEnum("status", ["success", "failure", "warning"]).default("success").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
-
 export type AuditLog = typeof auditLogs.$inferSelect;
 export type InsertAuditLog = typeof auditLogs.$inferInsert;
-
-export const certificates = mysqlTable("certificates", {
-  id: int("id").autoincrement().primaryKey(),
-  userId: int("userId").notNull(),
-  publicKey: text("publicKey").notNull(),
-  privateKeyEnc: text("privateKeyEnc").notNull(),
-  certificateData: text("certificateData"),
-  fingerprint: varchar("fingerprint", { length: 128 }),
-  expiresAt: timestamp("expiresAt"),
-  createdAt: timestamp("createdAt").defaultNow().notNull(),
-});
-
-export type Certificate = typeof certificates.$inferSelect;
-export type InsertCertificate = typeof certificates.$inferInsert;

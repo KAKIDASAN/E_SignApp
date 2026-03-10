@@ -1,0 +1,25 @@
+{
+  "query": "SHOW TABLES LIKE 'validation%'; SHOW TABLES LIKE 'signature%';",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute SHOW TABLES LIKE 'validation%'; SHOW TABLES LIKE 'signature%';",
+  "rows": [
+    {
+      "Tables_in_HZvbdyMQi2eb3s5fTygJzd (validation%)": "validationDocuments"
+    },
+    {
+      "Tables_in_HZvbdyMQi2eb3s5fTygJzd (validation%)": "validationResults"
+    },
+    {
+      "Tables_in_HZvbdyMQi2eb3s5fTygJzd (validation%)": "Tables_in_HZvbdyMQi2eb3s5fTygJzd (signature%)"
+    },
+    {
+      "Tables_in_HZvbdyMQi2eb3s5fTygJzd (validation%)": "signatureRecords"
+    },
+    {
+      "Tables_in_HZvbdyMQi2eb3s5fTygJzd (validation%)": "signatures"
+    }
+  ],
+  "messages": [],
+  "stdout": "Tables_in_HZvbdyMQi2eb3s5fTygJzd (validation%)\nvalidationDocuments\nvalidationResults\nTables_in_HZvbdyMQi2eb3s5fTygJzd (signature%)\nsignatureRecords\nsignatures\n",
+  "stderr": "",
+  "execution_time_ms": 1723
+}

@@ -46,10 +46,8 @@ import { Button } from "./ui/button";
 
 const mainMenuItems = [
   { icon: LayoutDashboard, label: "Dashboard", path: "/dashboard" },
-  { icon: Files, label: "Documents", path: "/documents" },
-  { icon: FileUp, label: "Upload Document", path: "/documents/upload" },
-  { icon: FileSignature, label: "Signatures", path: "/signatures" },
-  { icon: FileCheck, label: "Certificates", path: "/certificates" },
+  { icon: FileUp, label: "Upload & Validate", path: "/upload" },
+  { icon: Files, label: "Validations", path: "/validations" },
 ];
 
 const adminMenuItems = [

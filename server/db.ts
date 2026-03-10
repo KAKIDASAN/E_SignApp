@@ -1,21 +1,21 @@
-import { and, desc, eq, like, or, sql } from "drizzle-orm";
+import { and, desc, eq, like, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import {
   AuditLog,
-  Certificate,
-  Document,
   InsertAuditLog,
-  InsertCertificate,
-  InsertDocument,
-  InsertSignature,
+  InsertSignatureRecord,
   InsertUser,
-  Signature,
+  InsertValidationDocument,
+  InsertValidationResult,
+  SignatureRecord,
   User,
+  ValidationDocument,
+  ValidationResult,
   auditLogs,
-  certificates,
-  documents,
-  signatures,
+  signatureRecords,
   users,
+  validationDocuments,
+  validationResults,
 } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 
@@ -107,110 +107,141 @@ export async function countUsers(): Promise<number> {
   return result[0]?.count ?? 0;
 }
 
-// ─── Documents ────────────────────────────────────────────────────────────────
+// ─── Validation Documents ─────────────────────────────────────────────────────
 
-export async function createDocument(doc: InsertDocument): Promise<number> {
+export async function createValidationDocument(doc: InsertValidationDocument): Promise<number> {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  const result = await db.insert(documents).values(doc);
+  const result = await db.insert(validationDocuments).values(doc);
   return (result[0] as { insertId: number }).insertId;
 }
 
-export async function getDocumentById(id: number): Promise<Document | null> {
+export async function getValidationDocumentById(id: number): Promise<ValidationDocument | null> {
   const db = await getDb();
   if (!db) return null;
-  const result = await db.select().from(documents).where(eq(documents.id, id)).limit(1);
+  const result = await db.select().from(validationDocuments).where(eq(validationDocuments.id, id)).limit(1);
   return result[0] ?? null;
 }
 
-export async function listDocuments(
+export async function listValidationDocuments(
   userId?: number,
-  status?: string,
-  search?: string,
   limit = 50,
   offset = 0
-): Promise<Document[]> {
+): Promise<ValidationDocument[]> {
   const db = await getDb();
   if (!db) return [];
-  const conditions = [];
-  if (userId) conditions.push(eq(documents.uploadedBy, userId));
-  if (status) conditions.push(eq(documents.status, status as Document["status"]));
-  if (search) conditions.push(like(documents.title, `%${search}%`));
-  const query = db.select().from(documents).orderBy(desc(documents.createdAt)).limit(limit).offset(offset);
-  if (conditions.length > 0) query.where(and(...conditions));
+  const query = db.select().from(validationDocuments).orderBy(desc(validationDocuments.createdAt)).limit(limit).offset(offset);
+  if (userId) query.where(eq(validationDocuments.uploadedBy, userId));
   return query;
 }
 
-export async function updateDocumentStatus(id: number, status: Document["status"]): Promise<void> {
+export async function deleteValidationDocument(id: number): Promise<void> {
   const db = await getDb();
   if (!db) return;
-  await db.update(documents).set({ status }).where(eq(documents.id, id));
+  await db.delete(validationDocuments).where(eq(validationDocuments.id, id));
 }
 
-export async function updateDocumentHash(id: number, hashValue: string): Promise<void> {
-  const db = await getDb();
-  if (!db) return;
-  await db.update(documents).set({ hashValue }).where(eq(documents.id, id));
-}
-
-export async function deleteDocument(id: number): Promise<void> {
-  const db = await getDb();
-  if (!db) return;
-  await db.delete(documents).where(eq(documents.id, id));
-}
-
-export async function countDocuments(userId?: number): Promise<number> {
+export async function countValidationDocuments(): Promise<number> {
   const db = await getDb();
   if (!db) return 0;
-  const query = db.select({ count: sql<number>`count(*)` }).from(documents);
-  if (userId) query.where(eq(documents.uploadedBy, userId));
-  const result = await query;
+  const result = await db.select({ count: sql<number>`count(*)` }).from(validationDocuments);
   return result[0]?.count ?? 0;
 }
 
-export async function countDocumentsByStatus(): Promise<Record<string, number>> {
-  const db = await getDb();
-  if (!db) return {};
-  const result = await db
-    .select({ status: documents.status, count: sql<number>`count(*)` })
-    .from(documents)
-    .groupBy(documents.status);
-  return Object.fromEntries(result.map((r) => [r.status, r.count]));
-}
+// ─── Validation Results ───────────────────────────────────────────────────────
 
-// ─── Signatures ───────────────────────────────────────────────────────────────
-
-export async function createSignature(sig: InsertSignature): Promise<number> {
+export async function createValidationResult(res: InsertValidationResult): Promise<number> {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  const result = await db.insert(signatures).values(sig);
+  const result = await db.insert(validationResults).values(res);
   return (result[0] as { insertId: number }).insertId;
 }
 
-export async function getSignaturesByDocument(documentId: number): Promise<Signature[]> {
-  const db = await getDb();
-  if (!db) return [];
-  return db.select().from(signatures).where(eq(signatures.documentId, documentId)).orderBy(desc(signatures.signatureTime));
-}
-
-export async function getSignatureById(id: number): Promise<Signature | null> {
+export async function getValidationResultByDocumentId(documentId: number): Promise<ValidationResult | null> {
   const db = await getDb();
   if (!db) return null;
-  const result = await db.select().from(signatures).where(eq(signatures.id, id)).limit(1);
+  const result = await db
+    .select()
+    .from(validationResults)
+    .where(eq(validationResults.documentId, documentId))
+    .orderBy(desc(validationResults.validatedAt))
+    .limit(1);
   return result[0] ?? null;
 }
 
-export async function deleteSignature(id: number): Promise<void> {
+export async function getValidationResultById(id: number): Promise<ValidationResult | null> {
   const db = await getDb();
-  if (!db) return;
-  await db.delete(signatures).where(eq(signatures.id, id));
+  if (!db) return null;
+  const result = await db.select().from(validationResults).where(eq(validationResults.id, id)).limit(1);
+  return result[0] ?? null;
 }
 
-export async function countSignatures(): Promise<number> {
+export async function listValidationResults(limit = 50, offset = 0): Promise<ValidationResult[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(validationResults).orderBy(desc(validationResults.validatedAt)).limit(limit).offset(offset);
+}
+
+export async function deleteValidationResult(id: number): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.delete(validationResults).where(eq(validationResults.id, id));
+}
+
+export async function countValidationResults(): Promise<number> {
   const db = await getDb();
   if (!db) return 0;
-  const result = await db.select({ count: sql<number>`count(*)` }).from(signatures);
+  const result = await db.select({ count: sql<number>`count(*)` }).from(validationResults);
   return result[0]?.count ?? 0;
+}
+
+export async function countValidResultsByScore(): Promise<{ valid: number; invalid: number; partial: number }> {
+  const db = await getDb();
+  if (!db) return { valid: 0, invalid: 0, partial: 0 };
+  const result = await db
+    .select({ isValid: validationResults.isValid, overallScore: validationResults.overallScore, count: sql<number>`count(*)` })
+    .from(validationResults)
+    .groupBy(validationResults.isValid, validationResults.overallScore);
+
+  let valid = 0, invalid = 0, partial = 0;
+  for (const row of result) {
+    if (row.isValid && row.overallScore >= 80) valid += row.count;
+    else if (!row.isValid && row.overallScore < 40) invalid += row.count;
+    else partial += row.count;
+  }
+  return { valid, invalid, partial };
+}
+
+// ─── Signature Records ────────────────────────────────────────────────────────
+
+export async function createSignatureRecord(sig: InsertSignatureRecord): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const result = await db.insert(signatureRecords).values(sig);
+  return (result[0] as { insertId: number }).insertId;
+}
+
+export async function getSignatureRecordsByValidationId(validationId: number): Promise<SignatureRecord[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select()
+    .from(signatureRecords)
+    .where(eq(signatureRecords.validationId, validationId))
+    .orderBy(signatureRecords.signatureIndex);
+}
+
+export async function getSignatureRecordById(id: number): Promise<SignatureRecord | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db.select().from(signatureRecords).where(eq(signatureRecords.id, id)).limit(1);
+  return result[0] ?? null;
+}
+
+export async function deleteSignatureRecordsByValidationId(validationId: number): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.delete(signatureRecords).where(eq(signatureRecords.validationId, validationId));
 }
 
 // ─── Audit Logs ───────────────────────────────────────────────────────────────
@@ -244,26 +275,4 @@ export async function countAuditLogs(): Promise<number> {
   if (!db) return 0;
   const result = await db.select({ count: sql<number>`count(*)` }).from(auditLogs);
   return result[0]?.count ?? 0;
-}
-
-// ─── Certificates ─────────────────────────────────────────────────────────────
-
-export async function createCertificate(cert: InsertCertificate): Promise<number> {
-  const db = await getDb();
-  if (!db) throw new Error("Database not available");
-  const result = await db.insert(certificates).values(cert);
-  return (result[0] as { insertId: number }).insertId;
-}
-
-export async function getCertificateByUserId(userId: number): Promise<Certificate | null> {
-  const db = await getDb();
-  if (!db) return null;
-  const result = await db.select().from(certificates).where(eq(certificates.userId, userId)).orderBy(desc(certificates.createdAt)).limit(1);
-  return result[0] ?? null;
-}
-
-export async function deleteCertificate(id: number): Promise<void> {
-  const db = await getDb();
-  if (!db) return;
-  await db.delete(certificates).where(eq(certificates.id, id));
 }

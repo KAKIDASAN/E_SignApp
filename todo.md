@@ -1,44 +1,39 @@
-# E-Sign System TODO
+# Digital Signature Validation Platform TODO
 
-## Database Schema
-- [x] Users table (extended with role, department)
-- [x] Documents table (title, file_path, file_url, hash_value, status, uploaded_by)
-- [x] Signatures table (document_id, signed_by, signature_hash, certificate_data, signature_time)
-- [x] AuditLogs table (user_id, action, document_id, details, ip_address, timestamp)
-- [x] Certificates table (user_id, certificate_data, public_key, private_key_enc, created_at)
+## Phase 1: Database Schema
+- [x] validationDocuments table (id, filename, fileUrl, fileKey, fileSize, mimeType, uploadedBy, createdAt)
+- [x] validationResults table (id, documentId, overallScore, isValid, signerCount, validatedAt, rawReport JSON)
+- [x] signatureRecords table (id, validationId, signerName, signerEmail, issuer, serialNumber, validFrom, validTo, sigAlgorithm, ocspStatus, timestampPresent, timestampTime, tsaName, integrityValid, certTrusted, certChain JSON)
+- [x] auditLogs table (reuse existing)
+- [x] Run SQL migration to CREATE new tables in the live database (validationDocuments, validationResults, signatureRecords)
 
-## Backend (tRPC Routers)
-- [x] Auth router: me, logout, user management
-- [x] Documents router: upload, list, get, delete, verify integrity
-- [x] Signatures router: sign document, get signatures, verify signature
-- [x] Audit logs router: list logs, get by document, get by user
-- [x] Users router (admin): list users, update role, delete user
-- [x] Certificates router: generate cert, get cert for user
-- [x] Dashboard stats router
+## Phase 2: Backend Validation Engine
+- [ ] pdfSignatureExtractor.ts — extract /ByteRange + /Contents from PDF, return raw PKCS#7 DER buffers
+- [ ] pkcs7Parser.ts — parse PKCS#7 CMS SignedData using node-forge, extract SignerInfo, certificates, timestamps
+- [ ] x509Analyzer.ts — parse X.509 cert: subject, issuer, serial, validity, algorithm, AIA, SAN, key usage
+- [ ] ocspChecker.ts — build OCSP request, send to responder URL, parse response (Good/Revoked/Unknown)
+- [ ] timestampValidator.ts — extract RFC 3161 TSTInfo from unsigned attributes, validate TSA signature
+- [ ] signatureIntegrityChecker.ts — recompute document hash over ByteRange, verify PKCS#7 signature
+- [ ] certChainBuilder.ts — build certificate chain from embedded certs, check trust anchors
+- [ ] validationOrchestrator.ts — orchestrate all checks, compute score 0-100, return full report
 
-## Frontend Pages
-- [x] Dashboard layout with sidebar navigation
-- [x] Home / Landing page with feature overview
-- [x] Dashboard page with stats overview and quick actions
-- [x] Document Upload page with drag-and-drop and SHA-256 hash display
-- [x] Document Management page (list, search, filter by status)
-- [x] Document Preview/Detail page with signature status and verification
-- [x] Digital Signatures page (list signed documents)
-- [x] Audit Logs page (searchable, filterable, admin/user toggle)
-- [x] User Management page (admin only, role assignment)
-- [x] Certificates page (view/generate RSA-2048 certificates)
+## Phase 3: tRPC Routers
+- [ ] validation router: upload, validate, getReport, listReports, deleteReport
+- [ ] certificates router: getCertDetails, getChain
+- [ ] auditLogs router: list with filters
 
-## Security & Utilities
-- [x] SHA256 hash generation on upload
-- [x] Cryptographic signing with RSA-2048 keys
-- [x] Certificate generation per user
-- [x] Role-based access control (admin/user)
-- [x] Audit logging for all operations
+## Phase 4: Frontend Pages
+- [ ] Dashboard — stats cards, recent validations, score distribution chart
+- [ ] Upload & Validate — drag-drop PDF, live progress steps, immediate result
+- [ ] Validation Report — full professional report with all sections
+- [ ] Certificate Viewer — X.509 details, chain visualization, trust status
+- [ ] Signature Details — per-signature breakdown with OCSP and timestamp
+- [ ] Audit Logs — filterable/sortable grid
+- [ ] Alt+F1 help overlay across all pages
 
-## Testing
-- [x] Vitest tests for crypto service (SHA256, RSA key pair, sign/verify)
-- [x] Vitest tests for auth router (me, logout)
-- [x] Vitest tests for admin guard (FORBIDDEN for non-admin)
-
-## Bug Fixes
-- [x] Fix certificates.getMine query returning undefined data on /certificates page (root cause: tRPC superjson serializes `undefined` as `[Max Depth]`; fixed by returning `null` from all db query helpers and the router)
+## Phase 5: Tests
+- [ ] Vitest tests for pdfSignatureExtractor
+- [ ] Vitest tests for pkcs7Parser
+- [ ] Vitest tests for x509Analyzer
+- [ ] Vitest tests for ocspChecker
+- [ ] Vitest tests for validationOrchestrator scoring
