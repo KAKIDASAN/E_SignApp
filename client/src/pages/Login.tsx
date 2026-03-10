@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { Shield, Eye, EyeOff, Lock, Mail, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -17,11 +17,15 @@ export default function Login() {
   const [isLoading, setIsLoading] = useState(false);
   const utils = trpc.useUtils();
 
-  // Already logged in — redirect to dashboard
-  if (!loading && user) {
-    navigate("/");
-    return null;
-  }
+  // Already logged in — redirect to dashboard (must be in useEffect to avoid setState-during-render)
+  useEffect(() => {
+    if (!loading && user) {
+      navigate("/");
+    }
+  }, [loading, user, navigate]);
+
+  // Show nothing while loading or redirecting
+  if (!loading && user) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
