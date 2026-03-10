@@ -1,5 +1,4 @@
 import { useState } from "react";
-import DashboardLayout from "@/components/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -47,8 +46,7 @@ export default function ComplianceReports() {
   const summary = report?.summary as Record<string, unknown> | undefined;
 
   return (
-    <DashboardLayout>
-      <div className="space-y-6">
+<div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
             <BarChart3 className="h-6 w-6 text-primary" />
@@ -166,6 +164,5 @@ export default function ComplianceReports() {
           </Card>
         </div>
       </div>
-    </DashboardLayout>
-  );
+);
 }

@@ -1,5 +1,4 @@
 import { useState } from "react";
-import DashboardLayout from "@/components/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -67,8 +66,7 @@ export default function SignDocument() {
   };
 
   return (
-    <DashboardLayout>
-      <div className="space-y-6">
+<div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
             <PenLine className="h-6 w-6 text-primary" />
@@ -224,6 +222,5 @@ export default function SignDocument() {
           </div>
         )}
       </div>
-    </DashboardLayout>
-  );
+);
 }

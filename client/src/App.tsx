@@ -4,6 +4,7 @@ import NotFound from "@/pages/NotFound";
 import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
+import DashboardLayout from "./components/DashboardLayout";
 import Home from "./pages/Home";
 import Dashboard from "./pages/Dashboard";
 import UploadValidate from "./pages/UploadValidate";
@@ -34,57 +35,66 @@ import CaProvider from "./pages/CaProvider";
 import SignaturePolicies from "./pages/SignaturePolicies";
 import VerificationReport from "./pages/VerificationReport";
 
-function Router() {
+function AppRoutes() {
   return (
     <Switch>
+      {/* Public landing – no layout */}
       <Route path="/" component={Home} />
-      <Route path="/dashboard" component={Dashboard} />
 
-      {/* Signature Validation */}
-      <Route path="/upload" component={UploadValidate} />
-      <Route path="/validations" component={ValidationList} />
-      <Route path="/report/:documentId" component={ValidationReport} />
-      <Route path="/certificate/:signatureId" component={CertificateViewer} />
-      <Route path="/signature/:signatureId" component={SignatureDetails} />
-      <Route path="/verification-reports" component={VerificationReport} />
+      {/* All protected routes share a single DashboardLayout */}
+      <Route>
+        <DashboardLayout>
+          <Switch>
+            <Route path="/dashboard" component={Dashboard} />
 
-      {/* Key Management */}
-      <Route path="/keys/generate" component={KeyGenerator} />
-      <Route path="/keys/vault" component={KeyVault} />
+            {/* Signature Validation */}
+            <Route path="/upload" component={UploadValidate} />
+            <Route path="/validations" component={ValidationList} />
+            <Route path="/report/:documentId" component={ValidationReport} />
+            <Route path="/certificate/:signatureId" component={CertificateViewer} />
+            <Route path="/signature/:signatureId" component={SignatureDetails} />
+            <Route path="/verification-reports" component={VerificationReport} />
 
-      {/* Certificate Management */}
-      <Route path="/certificates" component={PkiCertificates} />
-      <Route path="/certificates/ca" component={InternalCA} />
-      <Route path="/certificates/csr" component={CsrWizard} />
-      <Route path="/certificates/renewal" component={CertRenewal} />
-      <Route path="/certificates/staff" component={StaffPkiManagement} />
+            {/* Key Management */}
+            <Route path="/keys/generate" component={KeyGenerator} />
+            <Route path="/keys/vault" component={KeyVault} />
 
-      {/* Document Signing */}
-      <Route path="/sign" component={SignDocument} />
-      <Route path="/signed-documents" component={SignedDocuments} />
-      <Route path="/bulk-signing" component={BulkSigning} />
+            {/* Certificate Management */}
+            <Route path="/certificates" component={PkiCertificates} />
+            <Route path="/certificates/ca" component={InternalCA} />
+            <Route path="/certificates/csr" component={CsrWizard} />
+            <Route path="/certificates/renewal" component={CertRenewal} />
+            <Route path="/certificates/staff" component={StaffPkiManagement} />
 
-      {/* Workflows */}
-      <Route path="/workflows" component={Workflows} />
+            {/* Document Signing */}
+            <Route path="/sign" component={SignDocument} />
+            <Route path="/signed-documents" component={SignedDocuments} />
+            <Route path="/bulk-signing" component={BulkSigning} />
 
-      {/* Compliance & Reports */}
-      <Route path="/compliance" component={ComplianceReports} />
-      <Route path="/eidas" component={EidasMatrix} />
+            {/* Workflows */}
+            <Route path="/workflows" component={Workflows} />
 
-      {/* Integration */}
-      <Route path="/api-keys" component={ApiKeys} />
-      <Route path="/webhooks" component={WebhooksPage} />
-      <Route path="/email-signing" component={EmailSigning} />
+            {/* Compliance & Reports */}
+            <Route path="/compliance" component={ComplianceReports} />
+            <Route path="/eidas" component={EidasMatrix} />
 
-      {/* Admin */}
-      <Route path="/audit-logs" component={AuditLogs} />
-      <Route path="/users" component={UserManagement} />
-      <Route path="/admin/settings" component={AdminSettings} />
-      <Route path="/admin/ca-providers" component={CaProvider} />
-      <Route path="/admin/signature-policies" component={SignaturePolicies} />
+            {/* Integration */}
+            <Route path="/api-keys" component={ApiKeys} />
+            <Route path="/webhooks" component={WebhooksPage} />
+            <Route path="/email-signing" component={EmailSigning} />
 
-      <Route path="/404" component={NotFound} />
-      <Route component={NotFound} />
+            {/* Admin */}
+            <Route path="/audit-logs" component={AuditLogs} />
+            <Route path="/users" component={UserManagement} />
+            <Route path="/admin/settings" component={AdminSettings} />
+            <Route path="/admin/ca-providers" component={CaProvider} />
+            <Route path="/admin/signature-policies" component={SignaturePolicies} />
+
+            <Route path="/404" component={NotFound} />
+            <Route component={NotFound} />
+          </Switch>
+        </DashboardLayout>
+      </Route>
     </Switch>
   );
 }
@@ -95,7 +105,7 @@ function App() {
       <ThemeProvider defaultTheme="dark">
         <TooltipProvider>
           <Toaster />
-          <Router />
+          <AppRoutes />
         </TooltipProvider>
       </ThemeProvider>
     </ErrorBoundary>

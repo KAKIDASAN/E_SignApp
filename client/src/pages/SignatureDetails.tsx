@@ -1,4 +1,3 @@
-import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
@@ -33,30 +32,25 @@ export default function SignatureDetails() {
 
   if (isLoading) {
     return (
-      <DashboardLayout>
-        <div className="p-6 space-y-4">
+<div className="p-6 space-y-4">
           <div className="h-8 w-64 bg-muted rounded animate-pulse" />
           <div className="h-64 bg-muted rounded-xl animate-pulse" />
         </div>
-      </DashboardLayout>
-    );
+);
   }
 
   if (error || !sig) {
     return (
-      <DashboardLayout>
-        <div className="p-6 text-center py-20">
+<div className="p-6 text-center py-20">
           <XCircle className="w-12 h-12 text-red-400 mx-auto mb-3" />
           <p className="text-foreground font-semibold">Signature not found</p>
           <Button variant="outline" className="mt-4" onClick={() => navigate("/validations")}>Go Back</Button>
         </div>
-      </DashboardLayout>
-    );
+);
   }
 
   return (
-    <DashboardLayout>
-      <div className="p-6 max-w-3xl mx-auto space-y-6">
+<div className="p-6 max-w-3xl mx-auto space-y-6">
         <div className="flex items-center gap-3">
           <Button variant="ghost" size="sm" onClick={() => navigate("/validations")} className="gap-1 text-muted-foreground">
             <ArrowLeft className="w-4 h-4" /> Back to Validations
@@ -178,6 +172,5 @@ export default function SignatureDetails() {
           </Button>
         </div>
       </div>
-    </DashboardLayout>
-  );
+);
 }

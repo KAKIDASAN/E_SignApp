@@ -47,3 +47,11 @@
 
 ## Bug Fixes (Round 4)
 - [x] Fix sidebar navigation: duplicate/overlapping menu items across groups — rewritten with exact path matching and single NavGroup component
+
+## Bug Fixes (Round 5)
+- [x] Audit all 36 pages for embedded DashboardLayout or sidebar components — found 28 pages wrapping themselves in DashboardLayout
+- [x] Strip embedded sidebars from all 28 offending pages using automated script (content-only architecture)
+- [x] Fix broken JSX in 6 pages (ApiKeys, KeyVault, PkiCertificates, InternalCA, Workflows, WebhooksPage) after strip left orphaned siblings
+- [x] App.tsx updated: single DashboardLayout wraps all protected routes
+- [x] DashboardLayout sidebar already has overflow-y-auto (SidebarContent)
+- [x] Active nav highlighting uses exact path matching (location === path)

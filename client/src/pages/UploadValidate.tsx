@@ -1,4 +1,3 @@
-import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { trpc } from "@/lib/trpc";
@@ -111,8 +110,7 @@ export default function UploadValidate() {
   };
 
   return (
-    <DashboardLayout>
-      <div className="p-6 max-w-3xl mx-auto space-y-6">
+<div className="p-6 max-w-3xl mx-auto space-y-6">
         {/* Header */}
         <div>
           <h1 className="text-2xl font-bold text-foreground">Upload & Validate</h1>
@@ -256,6 +254,5 @@ export default function UploadValidate() {
           </div>
         )}
       </div>
-    </DashboardLayout>
-  );
+);
 }

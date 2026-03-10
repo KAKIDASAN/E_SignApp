@@ -1,5 +1,4 @@
 import { useState } from "react";
-import DashboardLayout from "@/components/DashboardLayout";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -50,8 +49,7 @@ export default function KeyGenerator() {
   };
 
   return (
-    <DashboardLayout>
-      <div className="space-y-6">
+<div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
             <KeyRound className="h-6 w-6 text-primary" />
@@ -224,6 +222,5 @@ export default function KeyGenerator() {
           </Card>
         </div>
       </div>
-    </DashboardLayout>
-  );
+);
 }

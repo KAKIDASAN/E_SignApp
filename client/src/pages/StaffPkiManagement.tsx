@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
-import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -40,8 +39,7 @@ export default function StaffPkiManagement() {
   };
 
   return (
-    <DashboardLayout>
-      <div className="p-6 space-y-6">
+<div className="p-6 space-y-6">
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
@@ -121,6 +119,5 @@ export default function StaffPkiManagement() {
           </CardContent>
         </Card>
       </div>
-    </DashboardLayout>
-  );
+);
 }

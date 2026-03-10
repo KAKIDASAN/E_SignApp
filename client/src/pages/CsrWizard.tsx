@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { trpc } from "@/lib/trpc";
-import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -51,8 +50,7 @@ export default function CsrWizard() {
   };
 
   return (
-    <DashboardLayout>
-      <div className="p-6 space-y-6 max-w-3xl mx-auto">
+<div className="p-6 space-y-6 max-w-3xl mx-auto">
         <div>
           <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
             <FileText className="h-6 w-6 text-primary" /> CSR Wizard
@@ -136,6 +134,5 @@ export default function CsrWizard() {
           )}
         </div>
       </div>
-    </DashboardLayout>
-  );
+);
 }

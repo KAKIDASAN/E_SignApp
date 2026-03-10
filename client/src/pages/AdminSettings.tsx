@@ -1,5 +1,4 @@
 import { useState } from "react";
-import DashboardLayout from "@/components/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -24,19 +23,16 @@ export default function AdminSettings() {
 
   if (user?.role !== "admin") {
     return (
-      <DashboardLayout>
-        <div className="flex flex-col items-center justify-center h-64 text-muted-foreground">
+<div className="flex flex-col items-center justify-center h-64 text-muted-foreground">
           <Shield className="h-12 w-12 mb-3 opacity-30" />
           <p className="font-medium">Admin access required</p>
           <p className="text-sm">You need admin privileges to access this page.</p>
         </div>
-      </DashboardLayout>
-    );
+);
   }
 
   return (
-    <DashboardLayout>
-      <div className="space-y-6">
+<div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
             <Settings className="h-6 w-6 text-primary" />
@@ -145,6 +141,5 @@ export default function AdminSettings() {
           </CardContent>
         </Card>
       </div>
-    </DashboardLayout>
-  );
+);
 }

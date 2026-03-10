@@ -1,4 +1,3 @@
-import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -50,8 +49,7 @@ export default function AuditLogs() {
   }) ?? [];
 
   return (
-    <DashboardLayout>
-      <div className="p-6 space-y-6">
+<div className="p-6 space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Audit Logs</h1>
           <p className="text-sm text-muted-foreground mt-1">
@@ -171,6 +169,5 @@ export default function AuditLogs() {
           </CardContent>
         </Card>
       </div>
-    </DashboardLayout>
-  );
+);
 }

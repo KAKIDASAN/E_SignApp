@@ -1,4 +1,3 @@
-import DashboardLayout from "@/components/DashboardLayout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -21,8 +20,7 @@ export default function UserManagement() {
 
   if (currentUser?.role !== "admin") {
     return (
-      <DashboardLayout>
-        <div className="p-6 text-center py-20">
+<div className="p-6 text-center py-20">
           <Shield className="w-12 h-12 text-muted-foreground/30 mx-auto mb-3" />
           <p className="text-foreground font-semibold">Access Denied</p>
           <p className="text-sm text-muted-foreground mt-1">Admin access required</p>
@@ -30,15 +28,12 @@ export default function UserManagement() {
             Go to Dashboard
           </Button>
         </div>
-      </DashboardLayout>
-    );
+);
   }
 
   return (
-    <DashboardLayout>
-      <UserManagementContent currentUserId={currentUser.id} />
-    </DashboardLayout>
-  );
+<UserManagementContent currentUserId={currentUser.id} />
+);
 }
 
 function UserManagementContent({ currentUserId }: { currentUserId: number }) {
