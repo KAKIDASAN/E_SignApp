@@ -1,0 +1,31 @@
+{
+  "query": "SELECT id, name, type, isActive, endpoint FROM caProviders LIMIT 5;",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute SELECT id, name, type, isActive, endpoint FROM caProviders LIMIT 5;",
+  "rows": [
+    {
+      "id": "1",
+      "name": "Internal Self-Signed CA",
+      "type": "internal",
+      "isActive": "1",
+      "endpoint": "NULL"
+    },
+    {
+      "id": "2",
+      "name": "Let's Encrypt (ACME)",
+      "type": "acme",
+      "isActive": "0",
+      "endpoint": "https://acme-v02.api.letsencrypt.org/directory"
+    },
+    {
+      "id": "3",
+      "name": "DigiCert",
+      "type": "digicert",
+      "isActive": "0",
+      "endpoint": "https://www.digicert.com/services/v2"
+    }
+  ],
+  "messages": [],
+  "stdout": "id\tname\ttype\tisActive\tendpoint\n1\tInternal Self-Signed CA\tinternal\t1\tNULL\n2\tLet's Encrypt (ACME)\tacme\t0\thttps://acme-v02.api.letsencrypt.org/directory\n3\tDigiCert\tdigicert\t0\thttps://www.digicert.com/services/v2\n",
+  "stderr": "",
+  "execution_time_ms": 1517
+}

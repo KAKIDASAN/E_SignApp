@@ -1,0 +1,43 @@
+{
+  "query": "SELECT * FROM caProviders LIMIT 10;",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute SELECT * FROM caProviders LIMIT 10;",
+  "rows": [
+    {
+      "id": "1",
+      "name": "Internal Self-Signed CA",
+      "type": "internal",
+      "endpoint": "NULL",
+      "apiKey": "NULL",
+      "config": "NULL",
+      "isActive": "1",
+      "createdAt": "2026-03-10 05:46:15",
+      "updatedAt": "2026-03-10 05:46:15"
+    },
+    {
+      "id": "2",
+      "name": "Let's Encrypt (ACME)",
+      "type": "acme",
+      "endpoint": "https://acme-v02.api.letsencrypt.org/directory",
+      "apiKey": "NULL",
+      "config": "NULL",
+      "isActive": "0",
+      "createdAt": "2026-03-10 05:46:15",
+      "updatedAt": "2026-03-10 05:46:15"
+    },
+    {
+      "id": "3",
+      "name": "DigiCert",
+      "type": "digicert",
+      "endpoint": "https://www.digicert.com/services/v2",
+      "apiKey": "NULL",
+      "config": "NULL",
+      "isActive": "0",
+      "createdAt": "2026-03-10 05:46:15",
+      "updatedAt": "2026-03-10 05:46:15"
+    }
+  ],
+  "messages": [],
+  "stdout": "id\tname\ttype\tendpoint\tapiKey\tconfig\tisActive\tcreatedAt\tupdatedAt\n1\tInternal Self-Signed CA\tinternal\tNULL\tNULL\tNULL\t1\t2026-03-10 05:46:15\t2026-03-10 05:46:15\n2\tLet's Encrypt (ACME)\tacme\thttps://acme-v02.api.letsencrypt.org/directory\tNULL\tNULL\t0\t2026-03-10 05:46:15\t2026-03-10 05:46:15\n3\tDigiCert\tdigicert\thttps://www.digicert.com/services/v2\tNULL\tNULL\t0\t2026-03-10 05:46:15\t2026-03-10 05:46:15\n",
+  "stderr": "",
+  "execution_time_ms": 1572
+}

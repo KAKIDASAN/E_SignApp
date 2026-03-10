@@ -779,3 +779,26 @@ export async function countPendingDocuments() {
   ` as any);
   return Number(((result[0] as unknown as any[])[0])?.cnt ?? 0);
 }
+
+// ─── SQL Server Compatibility Shims ──────────────────────────────────────────
+// These shims allow reference engines that were written for SQL Server (mssql)
+// to gracefully degrade when running on MySQL/TiDB (our actual database).
+// Engines that call getPool() will receive null and should handle it gracefully.
+
+export interface MockPool {
+  request: () => {
+    input: (name: string, type: unknown, value: unknown) => MockPool["request"] extends () => infer R ? R : never;
+    query: (sql: string) => Promise<{ recordset: unknown[]; rowsAffected: number[] }>;
+  };
+  connected: boolean;
+}
+
+export async function getPool(): Promise<null> {
+  // Our project uses MySQL/TiDB via Drizzle ORM, not SQL Server.
+  // Return null so engines that check `if (!pool) return` degrade gracefully.
+  return null;
+}
+
+export async function closeDb(): Promise<void> {
+  // No-op for MySQL/Drizzle
+}

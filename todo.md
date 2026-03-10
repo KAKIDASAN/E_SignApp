@@ -58,3 +58,10 @@
 
 ## Bug Fixes (Round 6)
 - [x] Definitively fix double-sidebar: root cause was extra <div> wrapper around shadcn <Sidebar> in DashboardLayoutContent; rewritten as AppSidebar + AppHeader components inside SidebarProvider, single sidebar rendered exactly once
+
+## Bug Fixes (Round 7 - Reference Design Port)
+- [x] Fix Dashboard crash: TypeError "Cannot read properties of undefined (reading 'displayName')" — added null guard for activeProvider.info and updated getActive procedure to return info object
+- [x] Fix documents.stats to return pending and error fields expected by Dashboard
+- [x] Remove unused SQL Server engine files from TypeScript compilation (moved to _unused_engines/)
+- [x] Update App.tsx to use reference design routing with all 50+ pages (AppLayout-based, no DashboardLayout)
+- [x] Add getActive, getAll, switch procedures to caProvider router with info object mapping

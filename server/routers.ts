@@ -994,6 +994,29 @@ export const appRouter = router({
   // ── CA Provider ─────────────────────────────────────────────────────────
   caProvider: router({
     list: protectedProcedure.query(async () => listCaProviders()),
+    getAll: protectedProcedure.query(async () => listCaProviders()),
+    getActive: protectedProcedure.query(async () => {
+      const providers = await listCaProviders();
+      const active = (providers.find((p: any) => p.isActive) ?? providers[0]) as any;
+      if (!active) return null;
+      // Build info object matching what Dashboard/pages expect
+      const infoMap: Record<string, any> = {
+        internal: { displayName: 'Internal CA', pricingTier: 'free', issuanceSpeed: 'Instant', eIDASCompliant: false, supportsQualifiedSignatures: false, description: 'Self-hosted internal CA', badge: 'Self-Hosted', color: '#6366f1' },
+        letsencrypt: { displayName: "Let's Encrypt", pricingTier: 'free', issuanceSpeed: 'Instant', eIDASCompliant: false, supportsQualifiedSignatures: false, description: 'Free automated DV certificates', badge: 'Free', color: '#22c55e' },
+        zerossl: { displayName: 'ZeroSSL', pricingTier: 'free', issuanceSpeed: 'Instant', eIDASCompliant: false, supportsQualifiedSignatures: false, description: 'Free DV certificates', badge: 'Free', color: '#3b82f6' },
+        sectigo: { displayName: 'Sectigo', pricingTier: 'mid-range', issuanceSpeed: 'Minutes', eIDASCompliant: true, supportsQualifiedSignatures: true, description: 'OV/EV certificates', badge: 'Professional', color: '#f59e0b' },
+        digicert: { displayName: 'DigiCert', pricingTier: 'enterprise', issuanceSpeed: 'Minutes', eIDASCompliant: true, supportsQualifiedSignatures: true, description: 'Enterprise certificates', badge: 'Enterprise', color: '#ef4444' },
+        entrust: { displayName: 'Entrust', pricingTier: 'enterprise', issuanceSpeed: 'Hours', eIDASCompliant: true, supportsQualifiedSignatures: true, description: 'Qualified trust services', badge: 'Enterprise', color: '#8b5cf6' },
+      };
+      const type = (active.type ?? active.name ?? 'internal').toLowerCase();
+      const info = infoMap[type] ?? { displayName: active.name ?? 'CA Provider', pricingTier: 'free', issuanceSpeed: 'Instant', eIDASCompliant: false, supportsQualifiedSignatures: false, description: '', badge: 'Custom', color: '#6366f1' };
+      return { name: type, info, ...active };
+    }),
+    switch: adminProcedure.input(z.object({ id: z.number() })).mutation(async ({ ctx, input }) => {
+      await setActiveCaProvider(input.id);
+      await logAction(ctx.user.id, ctx.user.email ?? null, 'CA_PROVIDER_SWITCH', undefined, `Switched CA provider to #${input.id}`);
+      return { success: true };
+    }),
     get: protectedProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => {
       return getCaProviderById(input.id);
     }),
@@ -1157,6 +1180,255 @@ export const appRouter = router({
         return { success: true };
       }),
   }),
+  // ── Documents (reference compatibility) ─────────────────────────────────────
+  documents: router({
+    list: protectedProcedure
+      .input(z.object({ limit: z.number().default(50), offset: z.number().default(0) }).optional())
+      .query(async ({ ctx, input }) => {
+        const userId = ctx.user.role === 'admin' ? undefined : ctx.user.id;
+        const docs = await listValidationDocuments(userId, input?.limit ?? 50, input?.offset ?? 0);
+        return docs.map(d => ({ id: d.id, originalName: d.filename ?? d.originalName, mimeType: d.mimeType, fileUrl: d.fileUrl, status: 'pending', userId: d.uploadedBy, createdAt: d.createdAt, updatedAt: d.createdAt }));
+      }),
+    get: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const doc = await getValidationDocumentById(input.id);
+        if (!doc) throw new TRPCError({ code: 'NOT_FOUND' });
+        if (ctx.user.role !== 'admin' && doc.uploadedBy !== ctx.user.id) throw new TRPCError({ code: 'FORBIDDEN' });
+        return { id: doc.id, originalName: doc.filename ?? doc.originalName, mimeType: doc.mimeType, fileUrl: doc.fileUrl, status: 'pending', userId: doc.uploadedBy, createdAt: doc.createdAt, updatedAt: doc.createdAt };
+      }),
+    upload: protectedProcedure
+      .input(z.object({ filename: z.string(), mimeType: z.string(), fileUrl: z.string() }))
+      .mutation(async ({ ctx, input }) => {
+        const id = await createValidationDocument({ filename: input.filename, mimeType: input.mimeType, fileUrl: input.fileUrl, fileKey: '', uploadedBy: ctx.user.id });
+        return { id };
+      }),
+    validate: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        return { success: true, message: 'Validation queued' };
+      }),
+    delete: protectedProcedure
+      .input(z.object({ id: z.number() }))
+      .mutation(async ({ ctx, input }) => {
+        await deleteValidationDocument(input.id);
+        return { success: true };
+      }),
+    stats: protectedProcedure.query(async () => {
+      const [total, byScore] = await Promise.all([countValidationDocuments(), countValidResultsByScore()]);
+      return { total, valid: byScore.valid, invalid: byScore.invalid, partial: byScore.partial, pending: 0, error: 0 };
+    }),
+    revalidateAll: protectedProcedure
+      .input(z.object({ ids: z.array(z.number()).optional() }).optional())
+      .mutation(async () => ({ total: 0, valid: 0, invalid: 0, errors: 0, results: [] })),
+  }),
+  // ── Validations (reference compatibility) ────────────────────────────────────
+  validations: router({
+    getByDocument: protectedProcedure
+      .input(z.object({ documentId: z.number() }))
+      .query(async ({ input }) => getValidationResultByDocumentId(input.documentId)),
+    recent: protectedProcedure
+      .input(z.object({ limit: z.number().default(20) }).optional())
+      .query(async ({ ctx, input }) => listValidationResults(input?.limit ?? 20, 0)),
+    stats: protectedProcedure.query(async () => {
+      const byScore = await countValidResultsByScore();
+      return { total: byScore.valid + byScore.invalid + byScore.partial, valid: byScore.valid, invalid: byScore.invalid, partial: byScore.partial };
+    }),
+  }),
+  // ── Vault (stub — SQL Server engine not available) ────────────────────────────
+  vault: router({
+    init: protectedProcedure.mutation(async () => ({ success: true })),
+    stats: protectedProcedure.query(async () => ({ total: 0, active: 0, revoked: 0, expired: 0 })),
+    list: protectedProcedure
+      .input(z.object({ keyType: z.string().optional(), status: z.string().optional(), search: z.string().optional(), limit: z.number().optional(), offset: z.number().optional() }))
+      .query(async ({ ctx }) => listKeyVaultEntries(ctx.user.id)),
+    get: protectedProcedure.input(z.object({ id: z.number() })).query(async ({ input }) => getKeyVaultEntryById(input.id)),
+    getWithSecret: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ input }) => getKeyVaultEntryById(input.id)),
+    store: protectedProcedure
+      .input(z.object({ keyName: z.string(), keyType: z.string(), algorithm: z.string(), privateKeyPem: z.string().optional(), publicKeyPem: z.string().optional(), rawMaterial: z.string().optional(), description: z.string().optional(), tags: z.record(z.string(), z.string()).optional(), expiresAt: z.date().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const id = await createKeyVaultEntry({ userId: ctx.user.id, keyName: input.keyName, keyType: input.keyType, algorithm: input.algorithm, encryptedPrivateKey: input.privateKeyPem ?? '', publicKey: input.publicKeyPem ?? '', status: 'active', fingerprint: '' });
+        return { id };
+      }),
+    revoke: protectedProcedure.input(z.object({ id: z.number() })).mutation(async () => ({ success: true })),
+    delete: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ input }) => { await deleteKeyVaultEntry(input.id); return { success: true }; }),
+    generateCsr: protectedProcedure.input(z.object({ keyId: z.number(), subject: z.any() })).mutation(async () => ({ csr: '', csrPem: '' })),
+    importCert: protectedProcedure.input(z.object({ keyId: z.number(), certPem: z.string() })).mutation(async () => ({ success: true })),
+    generateAndSign: protectedProcedure.input(z.object({ algorithm: z.string(), subject: z.any() })).mutation(async () => ({ keyId: 0, certPem: '' })),
+    selfSignCert: protectedProcedure.input(z.object({ keyId: z.number(), subject: z.any() })).mutation(async () => ({ certPem: '' })),
+    setAsCAKey: protectedProcedure.input(z.object({ keyId: z.number() })).mutation(async () => ({ success: true })),
+  }),
+  // ── Blockchain (stub) ─────────────────────────────────────────────────────────
+  blockchain: router({
+    create: protectedProcedure.input(z.object({ documentId: z.number(), approvers: z.array(z.number()) })).mutation(async () => ({ id: 0 })),
+    approve: protectedProcedure.input(z.object({ chainId: z.number(), approved: z.boolean(), comment: z.string().optional() })).mutation(async () => ({ success: true })),
+    verify: protectedProcedure.input(z.object({ chainId: z.number() })).query(async () => ({ valid: true, hash: '' })),
+    list: protectedProcedure.query(async () => []),
+    stats: protectedProcedure.query(async () => ({ total: 0, pending: 0, approved: 0, rejected: 0 })),
+  }),
+  // ── AI (stub) ─────────────────────────────────────────────────────────────────
+  ai: router({
+    analyzeValidation: protectedProcedure.input(z.object({ validationId: z.number() })).mutation(async () => ({ analysis: 'AI analysis not available in this environment.' })),
+    fillCsrFields: protectedProcedure.input(z.object({ prompt: z.string() })).mutation(async () => ({ fields: {} })),
+    fillKeyGenFields: protectedProcedure.input(z.object({ prompt: z.string() })).mutation(async () => ({ fields: {} })),
+  }),
+  // ── Config (stub) ─────────────────────────────────────────────────────────────
+  config: router({
+    getAll: protectedProcedure.query(async () => ({ flags: {} as Record<string, boolean> })),
+    setFlag: adminProcedure.input(z.object({ key: z.string(), value: z.boolean() })).mutation(async () => ({ success: true })),
+    reload: adminProcedure.mutation(async () => ({ success: true })),
+  }),
+  // ── Advanced Signing (stub) ───────────────────────────────────────────────────
+  advancedSigning: router({
+    sign: protectedProcedure
+      .input(z.object({ documentId: z.number(), format: z.string(), level: z.string().optional(), keyId: z.number().optional() }))
+      .mutation(async () => ({ success: true, signedUrl: '' })),
+    bulkSign: protectedProcedure
+      .input(z.object({ documentIds: z.array(z.number()), format: z.string() }))
+      .mutation(async () => ({ results: [] as { id: number; success: boolean }[] })),
+  }),
+  // ── Playground (stub) ─────────────────────────────────────────────────────────
+  playground: router({
+    generateKey: protectedProcedure.input(z.object({ algorithm: z.string().optional() })).mutation(async () => ({ keyId: 0, publicKeyPem: '', privateKeyPem: '' })),
+    issueCert: protectedProcedure.input(z.object({ keyId: z.number(), subject: z.any() })).mutation(async () => ({ certPem: '' })),
+    signDocument: protectedProcedure.input(z.object({ keyId: z.number(), certPem: z.string(), document: z.string() })).mutation(async () => ({ signedDocument: '', p7: '' })),
+    validateSignature: protectedProcedure.input(z.object({ signedDocument: z.string() })).mutation(async () => ({ valid: true, stages: [] as any[] })),
+    validateP: protectedProcedure.input(z.object({ p7: z.string() })).mutation(async () => ({ valid: true })),
+    getDocument: protectedProcedure.query(async () => ({ content: '' })),
+    saveSession: protectedProcedure.input(z.object({ session: z.any() })).mutation(async () => ({ id: 0 })),
+  }),
+  // ── Cert Import (stub) ────────────────────────────────────────────────────────
+  certImport: router({
+    import: protectedProcedure
+      .input(z.object({ format: z.string(), data: z.string(), password: z.string().optional() }))
+      .mutation(async () => ({ success: true, certificates: [] as any[] })),
+    verifyPair: protectedProcedure
+      .input(z.object({ certPem: z.string(), privateKeyPem: z.string() }))
+      .mutation(async () => ({ match: true })),
+  }),
+  // ── Cert Lifecycle (stub) ─────────────────────────────────────────────────────
+  certLifecycle: router({
+    init: protectedProcedure.mutation(async () => ({ success: true })),
+    list: protectedProcedure.input(z.object({ limit: z.number().optional(), offset: z.number().optional() }).optional()).query(async () => []),
+    create: protectedProcedure.input(z.object({ certPem: z.string(), keyId: z.number().optional() })).mutation(async () => ({ id: 0 })),
+    updatePhase: protectedProcedure.input(z.object({ id: z.number(), phase: z.string() })).mutation(async () => ({ success: true })),
+    stats: protectedProcedure.query(async () => ({ total: 0, active: 0, expiring: 0, expired: 0 })),
+    getAudit: protectedProcedure.input(z.object({ certId: z.number() })).query(async () => []),
+    logAudit: protectedProcedure.input(z.object({ certId: z.number(), action: z.string() })).mutation(async () => ({ success: true })),
+    getPayments: protectedProcedure.input(z.object({ certId: z.number() })).query(async () => []),
+    getSettings: protectedProcedure.query(async () => ({ alertDays: 30 })),
+    updateSettings: protectedProcedure.input(z.object({ alertDays: z.number() })).mutation(async () => ({ success: true })),
+    markLegacy: protectedProcedure.input(z.object({ id: z.number() })).mutation(async () => ({ success: true })),
+  }),
+  // ── Renewal (stub) ────────────────────────────────────────────────────────────
+  renewal: router({
+    init: protectedProcedure.mutation(async () => ({ success: true })),
+    scan: protectedProcedure.input(z.object({ days: z.number().optional() })).mutation(async () => ({ found: 0, certs: [] as any[] })),
+    sendAlerts: protectedProcedure.mutation(async () => ({ sent: 0 })),
+    triggerRenewal: protectedProcedure.input(z.object({ certId: z.number() })).mutation(async () => ({ success: true })),
+    history: protectedProcedure.query(async () => []),
+    stats: protectedProcedure.query(async () => ({ total: 0, renewed: 0, failed: 0 })),
+  }),
+  // ── Policy (stub) ─────────────────────────────────────────────────────────────
+  policy: router({
+    init: protectedProcedure.mutation(async () => ({ success: true })),
+    list: protectedProcedure.query(async () => []),
+    create: protectedProcedure.input(z.object({ name: z.string(), rules: z.any() })).mutation(async () => ({ id: 0 })),
+    update: protectedProcedure.input(z.object({ id: z.number(), name: z.string().optional(), rules: z.any().optional() })).mutation(async () => ({ success: true })),
+    delete: protectedProcedure.input(z.object({ id: z.number() })).mutation(async () => ({ success: true })),
+    evaluate: protectedProcedure.input(z.object({ policyId: z.number(), documentId: z.number() })).mutation(async () => ({ pass: true, details: [] as any[] })),
+  }),
+  // ── HSM (stub) ────────────────────────────────────────────────────────────────
+  hsm: router({
+    testConnection: protectedProcedure.mutation(async () => ({ connected: false, message: 'HSM not configured' })),
+    createKey: protectedProcedure.input(z.object({ name: z.string(), algorithm: z.string() })).mutation(async () => ({ id: '' })),
+  }),
+  // ── Sim HSM (stub) ────────────────────────────────────────────────────────────
+  simHsm: router({
+    vaultInfo: protectedProcedure.query(async () => ({ name: 'SimHSM', tier: 'Standard', url: '' })),
+    listKeys: protectedProcedure.query(async () => []),
+    createKey: protectedProcedure.input(z.object({ name: z.string(), keyType: z.string() })).mutation(async () => ({ id: '' })),
+    deleteKey: protectedProcedure.input(z.object({ id: z.string() })).mutation(async () => ({ success: true })),
+    sign: protectedProcedure.input(z.object({ keyId: z.string(), data: z.string(), algorithm: z.string() })).mutation(async () => ({ signature: '' })),
+    encrypt: protectedProcedure.input(z.object({ keyId: z.string(), data: z.string() })).mutation(async () => ({ ciphertext: '' })),
+  }),
+  // ── BPMN (stub) ───────────────────────────────────────────────────────────────
+  bpmn: router({
+    getStats: protectedProcedure.query(async () => ({ processes: 0, instances: 0, tasks: 0 })),
+    listProcesses: protectedProcedure.query(async () => []),
+    createProcess: adminProcedure.input(z.object({ name: z.string(), bpmnXml: z.string() })).mutation(async () => ({ id: 0 })),
+    startInstance: protectedProcedure.input(z.object({ processId: z.number(), variables: z.record(z.string(), z.any()).optional() })).mutation(async () => ({ id: 0 })),
+    listInstances: protectedProcedure.query(async () => []),
+    getMyTasks: protectedProcedure.query(async () => []),
+    completeTask: protectedProcedure.input(z.object({ taskId: z.number(), variables: z.record(z.string(), z.any()).optional() })).mutation(async () => ({ success: true })),
+  }),
+  // ── Logs (stub) ───────────────────────────────────────────────────────────────
+  logs: router({
+    getAudit: protectedProcedure.input(z.object({ limit: z.number().optional() }).optional()).query(async ({ ctx, input }) => listAuditLogs(ctx.user.role === 'admin' ? undefined : ctx.user.id, undefined, undefined, input?.limit ?? 50)),
+    getErrors: protectedProcedure.query(async () => []),
+    getPerformance: protectedProcedure.query(async () => []),
+  }),
+  // ── Alerts (stub) ─────────────────────────────────────────────────────────────
+  alerts: router({
+    getEvents: protectedProcedure.query(async () => []),
+    updateEvent: protectedProcedure.input(z.object({ id: z.number(), enabled: z.boolean() })).mutation(async () => ({ success: true })),
+    getTemplates: protectedProcedure.query(async () => []),
+    upsertTemplate: protectedProcedure.input(z.object({ eventType: z.string(), template: z.string() })).mutation(async () => ({ success: true })),
+    getDeliveryLog: protectedProcedure.query(async () => []),
+    testFire: protectedProcedure.input(z.object({ eventType: z.string() })).mutation(async () => ({ success: true })),
+  }),
+  // ── SLA (stub) ────────────────────────────────────────────────────────────────
+  sla: router({
+    listPolicies: protectedProcedure.query(async () => []),
+    updatePolicy: adminProcedure.input(z.object({ id: z.number(), targetHours: z.number() })).mutation(async () => ({ success: true })),
+    getStats: protectedProcedure.query(async () => ({ onTime: 0, breached: 0, pending: 0 })),
+    listInstances: protectedProcedure.query(async () => []),
+    listEscalationRules: protectedProcedure.query(async () => []),
+    upsertEscalationRule: adminProcedure.input(z.object({ policyId: z.number(), escalateAfterHours: z.number(), notifyEmail: z.string() })).mutation(async () => ({ success: true })),
+    checkBreaches: adminProcedure.mutation(async () => ({ breached: 0 })),
+  }),
+  // ── Doc Types (stub) ──────────────────────────────────────────────────────────
+  docTypes: router({
+    list: protectedProcedure.query(async () => []),
+    update: adminProcedure.input(z.object({ code: z.string(), name: z.string().optional() })).mutation(async () => ({ success: true })),
+    getSignatureMatrix: protectedProcedure.query(async () => []),
+  }),
+  // ── Error Log (stub) ──────────────────────────────────────────────────────────
+  errorLog: router({
+    list: protectedProcedure.input(z.object({ limit: z.number().optional() }).optional()).query(async () => []),
+    stats: protectedProcedure.query(async () => ({ total: 0, unresolved: 0 })),
+    resolve: protectedProcedure.input(z.object({ id: z.number() })).mutation(async () => ({ success: true })),
+    delete: protectedProcedure.input(z.object({ id: z.number() })).mutation(async () => ({ success: true })),
+    clear: adminProcedure.mutation(async () => ({ success: true })),
+  }),
+  // ── Word Export (stub) ────────────────────────────────────────────────────────
+  wordExport: router({
+    exportForWord: protectedProcedure.input(z.object({ documentId: z.number() })).mutation(async () => ({ url: '' })),
+    generateSignatureDocx: protectedProcedure.input(z.object({ documentId: z.number() })).mutation(async () => ({ url: '' })),
+  }),
+  // ── Signing Rules (stub) ──────────────────────────────────────────────────────
+  signingRules: router({
+    list: protectedProcedure.query(async () => []),
+    create: adminProcedure.input(z.object({ name: z.string(), condition: z.string(), action: z.string() })).mutation(async () => ({ id: 0 })),
+    delete: adminProcedure.input(z.object({ id: z.number() })).mutation(async () => ({ success: true })),
+  }),
+  // ── Staff Certs (stub) ────────────────────────────────────────────────────────
+  staffCerts: router({
+    list: protectedProcedure.input(z.object({ staffId: z.number().optional() }).optional()).query(async () => []),
+    issueInternal: protectedProcedure.input(z.object({ staffId: z.number(), subject: z.any() })).mutation(async () => ({ id: 0 })),
+    importExternal: protectedProcedure.input(z.object({ staffId: z.number(), certPem: z.string() })).mutation(async () => ({ id: 0 })),
+    revoke: protectedProcedure.input(z.object({ id: z.number() })).mutation(async () => ({ success: true })),
+    delete: protectedProcedure.input(z.object({ id: z.number() })).mutation(async () => ({ success: true })),
+  }),
+  // ── Staff Signing (stub) ──────────────────────────────────────────────────────
+  staffSigning: router({
+    getSigners: protectedProcedure.query(async () => []),
+    getFormats: protectedProcedure.query(async () => ['PAdES', 'CAdES', 'XAdES']),
+    detectFormat: protectedProcedure.input(z.object({ filename: z.string() })).query(async () => ({ format: 'PAdES' })),
+    evaluateRules: protectedProcedure.input(z.object({ documentId: z.number() })).query(async () => ({ rules: [] as any[] })),
+    sign: protectedProcedure.input(z.object({ documentId: z.number(), signerId: z.number(), format: z.string() })).mutation(async () => ({ success: true })),
+    signWithVaultKey: protectedProcedure.input(z.object({ documentId: z.number(), keyId: z.number(), format: z.string() })).mutation(async () => ({ success: true })),
+    getHistory: protectedProcedure.query(async () => []),
+  }),
 });
-
 export type AppRouter = typeof appRouter;

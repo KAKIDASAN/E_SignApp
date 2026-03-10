@@ -1,186 +1,190 @@
-import { useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { toast } from "sonner";
+import AppLayout from "@/components/AppLayout";
 import { trpc } from "@/lib/trpc";
-import { Key, Plus, Trash2, Copy, Eye, EyeOff, AlertTriangle, Loader2, CheckCircle } from "lucide-react";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Key, Plus, Trash2, Copy, Loader2, Eye, EyeOff } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { format } from "date-fns";
 
 export default function ApiKeys() {
-  const [showCreate, setShowCreate] = useState(false);
-  const [deleteId, setDeleteId] = useState<number | null>(null);
-  const [keyName, setKeyName] = useState("");
-  const [newKey, setNewKey] = useState<string | null>(null);
-  const [visibleKeys, setVisibleKeys] = useState<Set<number>>(new Set());
+  const [newKeyName, setNewKeyName] = useState("");
+  const [createdKey, setCreatedKey] = useState<string | null>(null);
+  const [showKey, setShowKey] = useState(false);
+  const utils = trpc.useUtils();
 
-  const { data: keys = [], isLoading, refetch } = trpc.apiKeys.list.useQuery();
+  const { data: keys, isLoading } = trpc.apiKeys.list.useQuery();
 
   const createMutation = trpc.apiKeys.create.useMutation({
     onSuccess: (data) => {
-      setNewKey(data.key);
-      setKeyName("");
-      refetch();
+      setCreatedKey(data.key);
+      setNewKeyName("");
+      utils.apiKeys.list.invalidate();
+      toast.success("API key created. Copy it now — it will not be shown again.");
     },
-    onError: (err) => toast.error(`Failed: ${err.message}`),
+    onError: (err) => toast.error(`Failed to create key: ${err.message}`),
   });
 
   const revokeMutation = trpc.apiKeys.revoke.useMutation({
-    onSuccess: () => { toast.success("API key revoked"); setDeleteId(null); refetch(); },
-    onError: (err) => toast.error(`Failed: ${err.message}`),
+    onSuccess: () => {
+      utils.apiKeys.list.invalidate();
+      toast.success("API key revoked.");
+    },
+    onError: (err) => toast.error(`Failed to revoke key: ${err.message}`),
   });
 
-  const copyKey = (key: string) => {
-    navigator.clipboard.writeText(key);
-    toast.success("API key copied to clipboard");
-  };
-
-  const toggleVisibility = (id: number) => {
-    setVisibleKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const maskKey = (key: string) => key.substring(0, 8) + "..." + key.substring(key.length - 4);
-
   return (
-    <>
-      <div className="space-y-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-                    <Key className="h-6 w-6 text-primary" />
-                    API Keys
-                  </h1>
-                  <p className="text-muted-foreground mt-1">Manage API keys for programmatic access to the platform.</p>
-                </div>
-                <Button onClick={() => setShowCreate(true)}>
-                  <Plus className="h-4 w-4 mr-2" /> Create API Key
-                </Button>
-              </div>
+    <AppLayout title="API Keys">
+      <div className="space-y-5 max-w-3xl">
+        <p className="text-sm text-slate-500">
+          API keys allow third-party systems to programmatically validate signatures via the REST API.
+          Keys are hashed and stored securely — the raw key is only shown once upon creation.
+        </p>
 
-              {/* New Key Banner */}
-              {newKey && (
-                <Card className="border-green-500/30 bg-green-500/5">
-                  <CardContent className="pt-4">
-                    <div className="flex items-start gap-3">
-                      <CheckCircle className="h-5 w-5 text-green-400 mt-0.5 shrink-0" />
-                      <div className="flex-1 min-w-0">
-                        <p className="font-semibold text-green-400">API Key Created — Copy it now!</p>
-                        <p className="text-xs text-muted-foreground mt-1">This key will only be shown once. Store it securely.</p>
-                        <div className="flex items-center gap-2 mt-2">
-                          <code className="flex-1 text-xs font-mono bg-muted/50 rounded p-2 text-foreground break-all">{newKey}</code>
-                          <Button variant="outline" size="sm" onClick={() => copyKey(newKey)}>
-                            <Copy className="h-3 w-3 mr-1" /> Copy
-                          </Button>
-                        </div>
-                      </div>
-                      <Button variant="ghost" size="sm" onClick={() => setNewKey(null)} className="shrink-0">✕</Button>
-                    </div>
-                  </CardContent>
-                </Card>
-              )}
-
-              {/* API Keys List */}
-              {isLoading ? (
-                <div className="flex items-center justify-center h-40 text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin mr-2" /> Loading...</div>
-              ) : keys.length === 0 ? (
-                <Card className="border-border bg-card">
-                  <CardContent className="flex flex-col items-center justify-center h-48 text-muted-foreground">
-                    <Key className="h-10 w-10 mb-3 opacity-30" />
-                    <p className="font-medium">No API keys yet</p>
-                    <Button className="mt-3" onClick={() => setShowCreate(true)}>Create your first API key</Button>
-                  </CardContent>
-                </Card>
-              ) : (
-                <div className="space-y-3">
-                  {keys.map((k) => (
-                    <Card key={k.id} className={`border-border bg-card hover:border-primary/30 transition-colors ${k.status === "revoked" ? "opacity-60" : ""}`}>
-                      <CardContent className="pt-4">
-                        <div className="flex items-start justify-between gap-4">
-                          <div className="flex items-start gap-3 flex-1 min-w-0">
-                            <div className="mt-0.5 p-2 rounded-lg bg-primary/10">
-                              <Key className="h-4 w-4 text-primary" />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <h3 className="font-semibold text-foreground">{k.name}</h3>
-                                <Badge className={`text-xs ${k.status === "active" ? "bg-green-500/20 text-green-300 border-green-500/30" : "bg-red-500/20 text-red-300 border-red-500/30"}`}>
-                                  {k.status}
-                                </Badge>
-                              </div>
-                              <div className="flex items-center gap-2 mt-2">
-                                <code className="text-xs font-mono text-muted-foreground">
-                                  {visibleKeys.has(k.id) ? k.keyPrefix + "..." : maskKey(k.keyPrefix + "xxxxxxxxxxxxxxxxxxxx")}
-                                </code>
-                                <Button variant="ghost" size="sm" className="h-5 w-5 p-0" onClick={() => toggleVisibility(k.id)}>
-                                  {visibleKeys.has(k.id) ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-                                </Button>
-                              </div>
-                              <div className="flex items-center gap-4 mt-1 text-xs text-muted-foreground">
-                                <span>Created {new Date(k.createdAt).toLocaleDateString()}</span>
-                                {k.lastUsedAt && <span>Last used {new Date(k.lastUsedAt).toLocaleDateString()}</span>}
-                              </div>
-                            </div>
-                          </div>
-                          {k.status === "active" && (
-                            <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0" onClick={() => setDeleteId(k.id)}>
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          )}
-                        </div>
-                      </CardContent>
-                    </Card>
-                  ))}
-                </div>
-              )}
+        {/* Create New Key */}
+        <Card className="border-border">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold text-muted-foreground flex items-center gap-2">
+              <Plus className="h-4 w-4 text-blue-600" />
+              Create New API Key
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <div className="flex gap-3">
+              <Input
+                placeholder="Key name (e.g., Production Integration)"
+                value={newKeyName}
+                onChange={(e) => setNewKeyName(e.target.value)}
+                className="bg-card border-border"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && newKeyName.trim()) {
+                    createMutation.mutate({ name: newKeyName.trim(), permissions: ["validate", "read"] });
+                  }
+                }}
+              />
+              <Button
+                className="bg-blue-600 hover:bg-blue-700 text-white flex-shrink-0"
+                disabled={!newKeyName.trim() || createMutation.isPending}
+                onClick={() => createMutation.mutate({ name: newKeyName.trim(), permissions: ["validate", "read"] })}
+              >
+                {createMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : "Create"}
+              </Button>
             </div>
 
-            {/* Create Dialog */}
-            <Dialog open={showCreate} onOpenChange={setShowCreate}>
-              <DialogContent className="bg-card border-border">
-                <DialogHeader>
-                  <DialogTitle className="text-foreground">Create API Key</DialogTitle>
-                  <DialogDescription>Create a new API key for programmatic access</DialogDescription>
-                </DialogHeader>
-                <div className="space-y-3">
-                  <div className="space-y-1">
-                    <Label className="text-foreground text-sm">Key Name *</Label>
-                    <Input placeholder="e.g., Production Integration" value={keyName} onChange={(e) => setKeyName(e.target.value)} className="bg-background border-border" />
-                  </div>
-                  <div className="rounded-lg bg-yellow-500/10 border border-yellow-500/20 p-3">
-                    <p className="text-xs text-yellow-300">The full API key will only be shown once after creation. Make sure to copy and store it securely.</p>
-                  </div>
+            {createdKey && (
+              <div className="mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-lg">
+                <p className="text-xs font-semibold text-emerald-700 mb-2">
+                  Your new API key (copy it now — it will not be shown again):
+                </p>
+                <div className="flex items-center gap-2">
+                  <code className="flex-1 text-xs font-mono bg-card border border-emerald-200 rounded px-2 py-1.5 text-emerald-800 truncate">
+                    {showKey ? createdKey : "•".repeat(Math.min(createdKey.length, 40))}
+                  </code>
+                  <Button variant="ghost" size="sm" className="h-7 w-7 p-0" onClick={() => setShowKey(!showKey)}>
+                    {showKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 w-7 p-0 text-emerald-600"
+                    onClick={() => {
+                      navigator.clipboard.writeText(createdKey);
+                      toast.success("Copied to clipboard.");
+                    }}
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </Button>
                 </div>
-                <DialogFooter>
-                  <Button variant="outline" onClick={() => setShowCreate(false)}>Cancel</Button>
-                  <Button onClick={() => { createMutation.mutate({ name: keyName }); setShowCreate(false); }} disabled={createMutation.isPending || !keyName.trim()}>
-                    {createMutation.isPending ? <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Creating...</> : "Create API Key"}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
-            {/* Revoke Dialog */}
-            <Dialog open={deleteId !== null} onOpenChange={() => setDeleteId(null)}>
-              <DialogContent className="bg-card border-border">
-                <DialogHeader>
-                  <DialogTitle className="flex items-center gap-2 text-foreground"><AlertTriangle className="h-5 w-5 text-destructive" /> Revoke API Key</DialogTitle>
-                  <DialogDescription>This will permanently revoke the API key. Any integrations using it will stop working immediately. This cannot be undone.</DialogDescription>
-                </DialogHeader>
-                <DialogFooter>
-                  <Button variant="outline" onClick={() => setDeleteId(null)}>Cancel</Button>
-                  <Button variant="destructive" onClick={() => deleteId && revokeMutation.mutate({ id: deleteId })} disabled={revokeMutation.isPending}>
-                    {revokeMutation.isPending ? "Revoking..." : "Revoke Key"}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
-    </>
-);
+        {/* API Usage */}
+        <Card className="border-border">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold text-muted-foreground">REST API Usage</CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <p className="text-xs text-slate-500 mb-2">Pass your API key in the Authorization header:</p>
+            <pre className="bg-slate-900 text-slate-100 rounded-lg p-3 text-xs overflow-x-auto">
+{`POST /api/v1/validate
+Authorization: Bearer svk_your_api_key_here
+Content-Type: multipart/form-data
+
+# Upload a signed document for validation
+curl -X POST https://your-domain/api/v1/validate \\
+  -H "Authorization: Bearer svk_your_api_key" \\
+  -F "file=@signed-document.pdf"`}
+            </pre>
+          </CardContent>
+        </Card>
+
+        {/* Existing Keys */}
+        <Card className="border-border">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-semibold text-muted-foreground flex items-center gap-2">
+              <Key className="h-4 w-4 text-blue-600" />
+              Your API Keys
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {isLoading ? (
+              <div className="flex items-center justify-center py-8">
+                <Loader2 className="h-5 w-5 text-blue-500 animate-spin" />
+              </div>
+            ) : !keys || keys.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-8 text-slate-400">
+                <Key className="h-8 w-8 mb-2 opacity-30" />
+                <p className="text-sm">No API keys yet</p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {keys.map((key) => (
+                  <div key={key.id} className="flex items-center gap-3 px-4 py-3">
+                    <div className="bg-slate-100 rounded-lg p-2 flex-shrink-0">
+                      <Key className="h-4 w-4 text-slate-500" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <p className="text-sm font-medium text-slate-800">{key.name}</p>
+                        <Badge variant="outline" className={key.isActive
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200 text-xs"
+                          : "bg-slate-50 text-slate-500 border-border text-xs"}>
+                          {key.isActive ? "Active" : "Revoked"}
+                        </Badge>
+                      </div>
+                      <p className="text-xs text-slate-400 font-mono">
+                        {key.keyPrefix}••••••••••••••••••••••••
+                        {key.lastUsedAt && ` · Last used ${format(new Date(key.lastUsedAt), "MMM d, yyyy")}`}
+                      </p>
+                    </div>
+                    <p className="text-xs text-slate-400 hidden sm:block">
+                      {format(new Date(key.createdAt), "MMM d, yyyy")}
+                    </p>
+                    {key.isActive && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 w-7 p-0 text-slate-400 hover:text-red-500"
+                        onClick={() => {
+                          if (confirm("Revoke this API key? This cannot be undone.")) {
+                            revokeMutation.mutate({ id: key.id });
+                          }
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </AppLayout>
+  );
 }
