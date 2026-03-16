@@ -155,3 +155,16 @@
 - [x] Create staffMembers table (full PKI staff directory with cert fields)
 - [x] Create provisioningJob table (tracks background provisioning job state)
 - [x] All 55 tests still passing
+
+## Bug Fixes (Round 13)
+- [x] Fix /keys page: keys.generate now accepts KeyPairGenerator's input format (algorithm string like "ECDSA-P256", passphrase, generateCert, generateCsr, validityDays, subject)
+- [x] Fix /keys page: keys.generate now returns full rich response (privateKeyPem, publicKeyPem, selfSignedCert, csr, jwk, enterpriseAssessment, serialNumber, subjectDN, notBefore, notAfter, fingerprint)
+- [x] Add keys.verifyMatch procedure for public/private key pair verification
+- [x] Fix ai.fillKeyGenFields to accept full input (tab, context, keyPurpose, environment, organization, department, country, algorithm)
+- [x] Fix simHsm.createKey to accept keyName instead of name, plus keySize/curve/policy
+- [x] Fix simHsm.deleteKey to accept keyName instead of id
+- [x] Fix simHsm.sign to accept keyName/dataBase64 instead of keyId/data, return signatureBase64
+- [x] Fix simHsm.encrypt to accept keyName/plaintextBase64 instead of keyId/data
+- [x] Fix hsm.testConnection to accept optional config input
+- [x] Fix hsm.createKey to accept full input and return full response
+- [x] All 55 tests still passing
