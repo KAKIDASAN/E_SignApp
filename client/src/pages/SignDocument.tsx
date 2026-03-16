@@ -27,12 +27,22 @@ export default function SignDocument() {
     onSuccess: (data) => setDocumentHash(data.sha256),
   });
 
+  const isTransientErr = (err: unknown) => {
+    const msg = (err as Error)?.message ?? "";
+    return msg.includes("Unexpected token") || msg.includes("<!doctype") || msg.includes("502") || msg.includes("Failed to fetch") || msg.includes("NetworkError");
+  };
+
   const signMutation = trpc.signing.sign.useMutation({
     onSuccess: (data) => {
       setResult(data);
       toast.success("Document signed successfully");
     },
-    onError: (err) => toast.error(`Signing failed: ${err.message}`),
+    onError: (err) => {
+      if (!isTransientErr(err)) toast.error(`Signing failed: ${err.message}`);
+      else toast.info("Server is restarting, retrying automatically...");
+    },
+    retry: (failureCount, error) => isTransientErr(error) && failureCount < 3,
+    retryDelay: (attempt) => Math.min(1500 * 2 ** attempt, 8000),
   });
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
