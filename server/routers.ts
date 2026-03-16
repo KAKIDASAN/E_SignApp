@@ -385,8 +385,12 @@ export const appRouter = router({
         algorithm: z.enum(["RSA", "ECC"]),
         keySize: z.number().optional(),
         eccCurve: z.enum(["P-256", "P-384", "P-521"]).optional(),
+        // Admin can generate a key for a specific user; defaults to self
+        targetUserId: z.number().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
+        // Only admins can generate keys for other users
+        const assignedUserId = (input.targetUserId && ctx.user.role === 'admin') ? input.targetUserId : ctx.user.id;
         let result;
         if (input.algorithm === "RSA") {
           result = await generateRsaKeyPair((input.keySize ?? 2048) as 2048 | 3072 | 4096);
@@ -394,7 +398,7 @@ export const appRouter = router({
           result = generateEccKeyPair((input.eccCurve ?? "P-256") as "P-256" | "P-384" | "P-521");
         }
         const id = await createKeyVaultEntry({
-          userId: ctx.user.id,
+          userId: assignedUserId,
           keyName: input.keyName,
           keyType: input.algorithm,
           algorithm: result.algorithm,
@@ -404,12 +408,18 @@ export const appRouter = router({
           fingerprint: result.fingerprint,
           status: "active",
         });
-        await logAction(ctx.user.id, ctx.user.email ?? null, "KEY_GENERATE", undefined, `Generated ${result.algorithm}-${result.keySize} key: ${input.keyName}`);
-        return { id, publicKey: result.publicKeyPem, fingerprint: result.fingerprint, algorithm: result.algorithm, keySize: result.keySize };
+        const targetUser = assignedUserId !== ctx.user.id ? await getUserById(assignedUserId) : null;
+        await logAction(ctx.user.id, ctx.user.email ?? null, "KEY_GENERATE", undefined, `Generated ${result.algorithm}-${result.keySize} key: ${input.keyName}${targetUser ? ` for user ${targetUser.name}` : ''}`);
+        return { id, publicKey: result.publicKeyPem, fingerprint: result.fingerprint, algorithm: result.algorithm, keySize: result.keySize, assignedUserId };
       }),
-
     list: protectedProcedure.query(async ({ ctx }) => {
       return listKeyVaultEntries(ctx.user.id);
+    }),
+    listAll: adminProcedure.query(async () => {
+      const { db } = await import('./db.js');
+      const { keyVault } = await import('../drizzle/schema.js');
+      const { desc } = await import('drizzle-orm');
+      return db.select().from(keyVault).orderBy(desc(keyVault.createdAt));
     }),
 
     getPublicKey: protectedProcedure
@@ -2073,6 +2083,38 @@ export const appRouter = router({
         }));
       }),
 
+    // Get users grouped by department (for user selection panels)
+    listGrouped: protectedProcedure
+      .input(z.object({
+        search: z.string().optional(),
+        department: z.string().optional(),
+        designation: z.string().optional(),
+        role: z.string().optional(),
+      }).optional())
+      .query(async ({ input }) => {
+        const allUsers = await getAllUsers();
+        let filtered = allUsers;
+        if (input?.search) {
+          const s = input.search.toLowerCase();
+          filtered = filtered.filter(u =>
+            (u.name ?? '').toLowerCase().includes(s) ||
+            (u.email ?? '').toLowerCase().includes(s) ||
+            (u.designation ?? '').toLowerCase().includes(s) ||
+            (u.department ?? '').toLowerCase().includes(s)
+          );
+        }
+        if (input?.department) filtered = filtered.filter(u => u.department === input.department);
+        if (input?.designation) filtered = filtered.filter(u => u.designation === input.designation);
+        if (input?.role) filtered = filtered.filter(u => u.rbacRole === input.role);
+        // Group by department
+        const grouped: Record<string, { id: number; name: string | null; email: string | null; designation: string | null; department: string | null; rbacRole: string; role: string }[]> = {};
+        for (const u of filtered) {
+          const dept = u.department ?? 'Unassigned';
+          if (!grouped[dept]) grouped[dept] = [];
+          grouped[dept].push({ id: u.id, name: u.name, email: u.email, designation: u.designation, department: u.department, rbacRole: u.rbacRole, role: u.role });
+        }
+        return Object.entries(grouped).map(([department, members]) => ({ department, members }));
+      }),
     // Get unique departments and designations for filter dropdowns
     getFilterOptions: protectedProcedure.query(async () => {
       const allUsers = await getAllUsers();

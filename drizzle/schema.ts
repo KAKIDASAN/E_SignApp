@@ -342,3 +342,23 @@ export const workflowAudit = mysqlTable("workflowAudit", {
 });
 export type WorkflowAudit = typeof workflowAudit.$inferSelect;
 export type InsertWorkflowAudit = typeof workflowAudit.$inferInsert;
+
+// ─── Document Routing (Send to Next User) ─────────────────────────────────────
+export const documentRouting = mysqlTable("documentRouting", {
+  id: int("id").autoincrement().primaryKey(),
+  documentId: int("documentId").notNull(),
+  fromUserId: int("fromUserId").notNull(),
+  toUserId: int("toUserId").notNull(),
+  fromUserName: varchar("fromUserName", { length: 256 }),
+  toUserName: varchar("toUserName", { length: 256 }),
+  department: varchar("department", { length: 128 }),
+  designation: varchar("designation", { length: 256 }),
+  workflowStep: varchar("workflowStep", { length: 128 }),
+  status: varchar("status", { length: 32 }).default("pending").notNull(), // pending | viewed | signed | rejected
+  message: text("message"),
+  sentAt: timestamp("sentAt").defaultNow().notNull(),
+  viewedAt: timestamp("viewedAt"),
+  completedAt: timestamp("completedAt"),
+});
+export type DocumentRouting = typeof documentRouting.$inferSelect;
+export type InsertDocumentRouting = typeof documentRouting.$inferInsert;

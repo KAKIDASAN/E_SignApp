@@ -1,0 +1,9 @@
+{
+  "query": "CREATE TABLE IF NOT EXISTS `documentRouting` (\n  `id` int NOT NULL AUTO_INCREMENT PRIMARY KEY,\n  `documentId` int NOT NULL,\n  `fromUserId` int NOT NULL,\n  `toUserId` int NOT NULL,\n  `fromUserName` varchar(256),\n  `toUserName` varchar(256),\n  `department` varchar(128),\n  `designation` varchar(256),\n  `workflowStep` varchar(128),\n  `status` varchar(32) NOT NULL DEFAULT 'pending',\n  `message` text,\n  `sentAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  `viewedAt` timestamp NULL,\n  `completedAt` timestamp NULL\n);",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute CREATE TABLE IF NOT EXISTS `documentRouting` (\n  `id` int NOT NULL AUTO_INCREMENT PRIMARY KEY,\n  `documentId` int NOT NULL,\n  `fromUserId` int NOT NULL,\n  `toUserId` int NOT NULL,\n  `fromUserName` varchar(256),\n  `toUserName` varchar(256),\n  `department` varchar(128),\n  `designation` varchar(256),\n  `workflowStep` varchar(128),\n  `status` varchar(32) NOT NULL DEFAULT 'pending',\n  `message` text,\n  `sentAt` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  `viewedAt` timestamp NULL,\n  `completedAt` timestamp NULL\n);",
+  "rows": [],
+  "messages": [],
+  "stdout": "",
+  "stderr": "",
+  "execution_time_ms": 1645
+}

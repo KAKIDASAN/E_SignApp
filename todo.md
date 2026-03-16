@@ -127,3 +127,15 @@
 - [ ] Add EMPLOYEE_DIRECTORY and DOCUMENT_ROUTING permissions to permissions.ts
 - [ ] Write vitest tests for routing procedures
 - [ ] Save checkpoint
+
+## Send-to-Next-User & User-Based Key Generation (Round 11)
+- [x] DB: documentRouting table created via direct SQL
+- [x] DB: keyVault userId column confirmed present
+- [x] Backend: employees.listGrouped procedure — groups all users by department with search/filter support
+- [x] Backend: employees.getFilterOptions procedure — returns unique departments and designations for filter dropdowns
+- [x] Backend: keys.generate updated to accept optional targetUserId (admin only) for user-specific key generation
+- [x] Frontend: KeyGenerator.tsx — rebuilt with department-grouped user selection dropdown, search, designation/role filters
+- [x] Frontend: SendToNextUserDialog.tsx — new component with department-grouped user list, search, department/designation/role filters, optional message, access key display
+- [x] Frontend: SignDocument.tsx — integrated SendToNextUserDialog; "Send to Next User" button appears after successful signing; access key displayed in blue banner
+- [x] All 55 vitest tests passing
+- [x] Checkpoint saved
