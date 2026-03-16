@@ -1,0 +1,25 @@
+{
+  "query": "SHOW CREATE TABLE staffPki",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute SHOW CREATE TABLE staffPki",
+  "rows": [
+    {
+      "Table": "staffPki",
+      "Create Table": "CREATE TABLE `staffPki` ("
+    }
+  ],
+  "messages": [
+    "  `id` int NOT NULL AUTO_INCREMENT,",
+    "  `userId` int NOT NULL,",
+    "  `staffName` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,",
+    "  `department` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,",
+    "  `jobTitle` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,",
+    "  `certId` int DEFAULT NULL,",
+    "  `status` varchar(32) COLLATE utf8mb4_unicode_ci DEFAULT 'active',",
+    "  `assignedAt` timestamp DEFAULT CURRENT_TIMESTAMP,",
+    "  PRIMARY KEY (`id`) /*T![clustered_index] CLUSTERED */",
+    ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+  ],
+  "stdout": "Table\tCreate Table\nstaffPki\tCREATE TABLE `staffPki` (\n  `id` int NOT NULL AUTO_INCREMENT,\n  `userId` int NOT NULL,\n  `staffName` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,\n  `department` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,\n  `jobTitle` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,\n  `certId` int DEFAULT NULL,\n  `status` varchar(32) COLLATE utf8mb4_unicode_ci DEFAULT 'active',\n  `assignedAt` timestamp DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`) /*T![clustered_index] CLUSTERED */\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci\n",
+  "stderr": "",
+  "execution_time_ms": 1530
+}

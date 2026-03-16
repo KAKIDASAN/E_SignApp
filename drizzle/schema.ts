@@ -362,3 +362,59 @@ export const documentRouting = mysqlTable("documentRouting", {
 });
 export type DocumentRouting = typeof documentRouting.$inferSelect;
 export type InsertDocumentRouting = typeof documentRouting.$inferInsert;
+
+// ─── Staff Members (PKI provisioning) ─────────────────────────────────────────
+// This table stores the full staff directory used for PKI certificate provisioning.
+// It is separate from the `users` table (which is for platform login) and represents
+// the organisation's staff roster that needs digital certificates.
+export const staffMembers = mysqlTable("staffMembers", {
+  id: int("id").autoincrement().primaryKey(),
+  staffId: varchar("staffId", { length: 64 }).notNull().unique(),  // e.g. "EMP-001"
+  firstName: varchar("firstName", { length: 128 }).notNull(),
+  lastName: varchar("lastName", { length: 128 }).notNull(),
+  fullName: varchar("fullName", { length: 256 }).notNull(),
+  email: varchar("email", { length: 320 }).notNull(),
+  department: varchar("department", { length: 128 }),
+  jobTitle: varchar("jobTitle", { length: 256 }),
+  hireDate: varchar("hireDate", { length: 32 }),
+  status: varchar("status", { length: 32 }).default("active").notNull(),
+  // PKI provisioning fields
+  pkiStatus: varchar("pkiStatus", { length: 32 }).default("pending").notNull(), // pending | provisioned | revoked
+  certSerial: varchar("certSerial", { length: 128 }),
+  fingerprint: varchar("fingerprint", { length: 256 }),
+  certNotBefore: varchar("certNotBefore", { length: 64 }),
+  certNotAfter: varchar("certNotAfter", { length: 64 }),
+  p12Password: varchar("p12Password", { length: 128 }),
+  publicKeyPem: text("publicKeyPem"),
+  certificatePem: text("certificatePem"),
+  provisionedAt: timestamp("provisionedAt"),
+  // Additional signing information (for Word/PDF signature appearance)
+  signerRoleTitle: varchar("signerRoleTitle", { length: 256 }),
+  addressLine1: varchar("addressLine1", { length: 256 }),
+  addressLine2: varchar("addressLine2", { length: 256 }),
+  city: varchar("city", { length: 128 }),
+  postalCode: varchar("postalCode", { length: 32 }),
+  stateProvince: varchar("stateProvince", { length: 128 }),
+  countryRegion: varchar("countryRegion", { length: 128 }),
+  commitmentType: varchar("commitmentType", { length: 256 }),
+  purposeForSigning: varchar("purposeForSigning", { length: 512 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type StaffMember = typeof staffMembers.$inferSelect;
+export type InsertStaffMember = typeof staffMembers.$inferInsert;
+
+// ─── Provisioning Job State ────────────────────────────────────────────────────
+// Tracks the state of the background provisioning job (runs server-side).
+export const provisioningJob = mysqlTable("provisioningJob", {
+  id: int("id").autoincrement().primaryKey(),
+  running: boolean("running").default(false).notNull(),
+  total: int("total").default(0).notNull(),
+  provisioned: int("provisioned").default(0).notNull(),
+  failed: int("failed").default(0).notNull(),
+  startedAt: timestamp("startedAt"),
+  finishedAt: timestamp("finishedAt"),
+  error: text("error"),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type ProvisioningJob = typeof provisioningJob.$inferSelect;

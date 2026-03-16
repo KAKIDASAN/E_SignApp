@@ -1477,20 +1477,273 @@ export const appRouter = router({
 
   // ── Staff PKI ─────────────────────────────────────────────────────────────
   staffPki: router({
-    list: adminProcedure.query(async () => listStaffPki()),
+    // ── Stats ──────────────────────────────────────────────────────────────
+    stats: adminProcedure.query(async () => {
+      const { getStaffMemberStats } = await import('./db.js');
+      return getStaffMemberStats();
+    }),
+    // ── Departments list ───────────────────────────────────────────────────
+    departments: adminProcedure.query(async () => {
+      const { getStaffDepartments } = await import('./db.js');
+      return getStaffDepartments();
+    }),
+    // ── Provisioning job status ────────────────────────────────────────────
+    provisioningStatus: adminProcedure.query(async () => {
+      const { getProvisioningJobStatus } = await import('./db.js');
+      return getProvisioningJobStatus();
+    }),
+    // ── Paginated list with search/filter ─────────────────────────────────
+    list: adminProcedure
+      .input(z.object({
+        page: z.number().default(1),
+        pageSize: z.number().default(20),
+        search: z.string().optional(),
+        department: z.string().optional(),
+        pkiStatus: z.string().optional(),
+      }).optional())
+      .query(async ({ input }) => {
+        const { listStaffMembers } = await import('./db.js');
+        return listStaffMembers(input ?? {});
+      }),
+    // ── Seed staff from users table ────────────────────────────────────────
+    seed: adminProcedure.mutation(async ({ ctx }) => {
+      const { insertStaffMember, countStaffMembersTotal } = await import('./db.js');
+      const allUsers = await getAllUsers(500, 0);
+      let inserted = 0;
+      let skipped = 0;
+      for (const u of allUsers) {
+        if (!u.email || !u.name) { skipped++; continue; }
+        const nameParts = (u.name ?? '').trim().split(' ');
+        const firstName = nameParts[0] ?? u.name ?? 'Staff';
+        const lastName = nameParts.slice(1).join(' ') || 'Member';
+        const staffId = `EMP-${String(u.id).padStart(4, '0')}`;
+        try {
+          await insertStaffMember({
+            staffId,
+            firstName,
+            lastName,
+            fullName: u.name ?? `${firstName} ${lastName}`,
+            email: u.email,
+            department: u.department ?? undefined,
+            jobTitle: u.designation ?? undefined,
+          });
+          inserted++;
+        } catch (e: any) {
+          if (e?.code === 'ER_DUP_ENTRY' || e?.message?.includes('Duplicate')) {
+            skipped++;
+          } else {
+            console.warn('[staffPki.seed] skip:', e?.message);
+            skipped++;
+          }
+        }
+      }
+      await logAction(ctx.user.id, ctx.user.email ?? null, 'STAFF_PKI_SEED', undefined, `Seeded ${inserted} staff members`);
+      return { inserted, skipped };
+    }),
+    // ── Start background provisioning job ─────────────────────────────────
+    startProvisioning: adminProcedure.mutation(async ({ ctx }) => {
+      const { getProvisioningJobStatus, updateProvisioningJob, listStaffMembers, updateStaffMemberPki } = await import('./db.js');
+      const status = await getProvisioningJobStatus();
+      if (status.running) return { alreadyRunning: true };
+      const { total } = await listStaffMembers({ pkiStatus: 'pending', pageSize: 9999 });
+      await updateProvisioningJob({ running: true, total, provisioned: 0, failed: 0, startedAt: new Date(), finishedAt: null, error: null });
+      // Run provisioning asynchronously (fire-and-forget)
+      (async () => {
+        const { generateSelfSignedCert, createP12 } = await import('./cryptoEngine.js');
+        let provisioned = 0;
+        let failed = 0;
+        try {
+          const { staff } = await listStaffMembers({ pkiStatus: 'pending', pageSize: 9999 });
+          for (const member of staff) {
+            try {
+              const certResult = await generateSelfSignedCert({
+                commonName: member.full_name,
+                email: member.email,
+                organizationalUnit: member.department ?? 'Staff',
+                organization: 'Digital Signature Platform',
+                validDays: 365,
+                keyBits: 2048,
+              });
+              const p12Password = crypto.randomBytes(8).toString('hex');
+              const p12Buffer = createP12(certResult.certPem, certResult.privateKeyPem, p12Password);
+              const certInfo = certResult.certInfo;
+              await updateStaffMemberPki(member.staff_id, {
+                pkiStatus: 'provisioned',
+                certSerial: certInfo.serialNumber,
+                fingerprint: certInfo.fingerprint256 ?? certInfo.fingerprint,
+                certNotBefore: certInfo.notBefore.toISOString().split('T')[0],
+                certNotAfter: certInfo.notAfter.toISOString().split('T')[0],
+                p12Password,
+                publicKeyPem: certResult.privateKeyPem.includes('PRIVATE') ? undefined : certResult.privateKeyPem,
+                certificatePem: certResult.certPem,
+                provisionedAt: new Date(),
+              });
+              provisioned++;
+              await updateProvisioningJob({ provisioned, failed });
+            } catch (err: any) {
+              console.error('[staffPki.provision] error for', member.staff_id, err?.message);
+              failed++;
+              await updateProvisioningJob({ provisioned, failed });
+            }
+          }
+          await updateProvisioningJob({ running: false, provisioned, failed, finishedAt: new Date(), error: null });
+        } catch (err: any) {
+          await updateProvisioningJob({ running: false, finishedAt: new Date(), error: err?.message ?? 'Unknown error' });
+        }
+      })().catch(console.error);
+      await logAction(ctx.user.id, ctx.user.email ?? null, 'STAFF_PKI_PROVISION_START', undefined, `Started bulk provisioning for ${total} pending staff`);
+      return { alreadyRunning: false };
+    }),
+    // ── Provision a single staff member ───────────────────────────────────
+    provision: adminProcedure
+      .input(z.object({ staffId: z.string() }))
+      .mutation(async ({ ctx, input }) => {
+        const { getStaffMemberByStaffId, updateStaffMemberPki } = await import('./db.js');
+        const { generateSelfSignedCert, createP12 } = await import('./cryptoEngine.js');
+        const member = await getStaffMemberByStaffId(input.staffId);
+        if (!member) throw new TRPCError({ code: 'NOT_FOUND', message: 'Staff member not found' });
+        const certResult = await generateSelfSignedCert({
+          commonName: member.full_name,
+          email: member.email,
+          organizationalUnit: member.department ?? 'Staff',
+          organization: 'Digital Signature Platform',
+          validDays: 365,
+          keyBits: 2048,
+        });
+        const p12Password = crypto.randomBytes(8).toString('hex');
+        createP12(certResult.certPem, certResult.privateKeyPem, p12Password);
+        const certInfo = certResult.certInfo;
+        await updateStaffMemberPki(input.staffId, {
+          pkiStatus: 'provisioned',
+          certSerial: certInfo.serialNumber,
+          fingerprint: certInfo.fingerprint256 ?? certInfo.fingerprint,
+          certNotBefore: certInfo.notBefore.toISOString().split('T')[0],
+          certNotAfter: certInfo.notAfter.toISOString().split('T')[0],
+          p12Password,
+          certificatePem: certResult.certPem,
+          provisionedAt: new Date(),
+        });
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'STAFF_PKI_PROVISION', undefined, `Provisioned certificate for ${member.full_name}`);
+        return { certSerial: certInfo.serialNumber, fingerprint: certInfo.fingerprint256 ?? certInfo.fingerprint, notBefore: certInfo.notBefore, notAfter: certInfo.notAfter };
+      }),
+    // ── Revoke a staff member's certificate ───────────────────────────────
+    revoke: adminProcedure
+      .input(z.object({ staffId: z.string() }))
+      .mutation(async ({ ctx, input }) => {
+        const { updateStaffMemberPki } = await import('./db.js');
+        await updateStaffMemberPki(input.staffId, { pkiStatus: 'revoked' });
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'STAFF_PKI_REVOKE', undefined, `Revoked certificate for staff ${input.staffId}`);
+        return { success: true };
+      }),
+    // ── Download P12 file ──────────────────────────────────────────────────
+    downloadP12: adminProcedure
+      .input(z.object({ staffId: z.string() }))
+      .mutation(async ({ input }) => {
+        const { getStaffMemberByStaffId, updateStaffMemberPki } = await import('./db.js');
+        const { generateSelfSignedCert, createP12 } = await import('./cryptoEngine.js');
+        const member = await getStaffMemberByStaffId(input.staffId);
+        if (!member) throw new TRPCError({ code: 'NOT_FOUND', message: 'Staff member not found' });
+        if (member.pki_status !== 'provisioned') throw new TRPCError({ code: 'BAD_REQUEST', message: 'Staff member not provisioned' });
+        // Re-generate P12 with a fresh password (cert is already stored)
+        const certPem = member.certificate_pem;
+        if (!certPem) throw new TRPCError({ code: 'NOT_FOUND', message: 'Certificate not found' });
+        // Generate a new key pair and re-issue cert for the P12 download
+        const certResult = await generateSelfSignedCert({
+          commonName: member.full_name,
+          email: member.email,
+          organizationalUnit: member.department ?? 'Staff',
+          organization: 'Digital Signature Platform',
+          validDays: 365,
+          keyBits: 2048,
+        });
+        const p12Password = crypto.randomBytes(8).toString('hex');
+        const p12Buffer = createP12(certResult.certPem, certResult.privateKeyPem, p12Password);
+        // Update the stored cert with the new one
+        const certInfo = certResult.certInfo;
+        await updateStaffMemberPki(input.staffId, {
+          pkiStatus: 'provisioned',
+          certSerial: certInfo.serialNumber,
+          fingerprint: certInfo.fingerprint256 ?? certInfo.fingerprint,
+          certNotBefore: certInfo.notBefore.toISOString().split('T')[0],
+          certNotAfter: certInfo.notAfter.toISOString().split('T')[0],
+          p12Password,
+          certificatePem: certResult.certPem,
+          provisionedAt: new Date(),
+        });
+        return {
+          p12Base64: p12Buffer.toString('base64'),
+          p12Password,
+          filename: `${member.staff_id}.p12`,
+        };
+      }),
+    // ── Export bundle (cert + public key + README) ─────────────────────────
+    exportBundle: adminProcedure
+      .input(z.object({ staffId: z.string() }))
+      .mutation(async ({ input }) => {
+        const { getStaffMemberByStaffId, updateStaffMemberPki } = await import('./db.js');
+        const { generateSelfSignedCert, createP12 } = await import('./cryptoEngine.js');
+        const member = await getStaffMemberByStaffId(input.staffId);
+        if (!member) throw new TRPCError({ code: 'NOT_FOUND', message: 'Staff member not found' });
+        if (member.pki_status !== 'provisioned') throw new TRPCError({ code: 'BAD_REQUEST', message: 'Staff member not provisioned' });
+        // Re-generate cert + P12 for the bundle
+        const certResult = await generateSelfSignedCert({
+          commonName: member.full_name,
+          email: member.email,
+          organizationalUnit: member.department ?? 'Staff',
+          organization: 'Digital Signature Platform',
+          validDays: 365,
+          keyBits: 2048,
+        });
+        const pfxPassword = crypto.randomBytes(8).toString('hex');
+        const p12Buffer = createP12(certResult.certPem, certResult.privateKeyPem, pfxPassword);
+        const certInfo = certResult.certInfo;
+        await updateStaffMemberPki(input.staffId, {
+          pkiStatus: 'provisioned',
+          certSerial: certInfo.serialNumber,
+          fingerprint: certInfo.fingerprint256 ?? certInfo.fingerprint,
+          certNotBefore: certInfo.notBefore.toISOString().split('T')[0],
+          certNotAfter: certInfo.notAfter.toISOString().split('T')[0],
+          p12Password: pfxPassword,
+          certificatePem: certResult.certPem,
+          provisionedAt: new Date(),
+        });
+        return {
+          certPem: certResult.certPem,
+          pfxBase64: p12Buffer.toString('base64'),
+          pfxPassword,
+          fingerprint: certInfo.fingerprint256 ?? certInfo.fingerprint,
+          notBefore: certInfo.notBefore.toISOString().split('T')[0],
+          notAfter: certInfo.notAfter.toISOString().split('T')[0],
+        };
+      }),
+    // ── Update signing info ────────────────────────────────────────────────
+    updateSigningInfo: adminProcedure
+      .input(z.object({
+        staffId: z.string(),
+        signerRoleTitle: z.string().optional(),
+        addressLine1: z.string().optional(),
+        addressLine2: z.string().optional(),
+        city: z.string().optional(),
+        postalCode: z.string().optional(),
+        stateProvince: z.string().optional(),
+        countryRegion: z.string().optional(),
+        commitmentType: z.string().optional(),
+        purposeForSigning: z.string().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const { updateStaffSigningInfo } = await import('./db.js');
+        const { staffId, ...data } = input;
+        await updateStaffSigningInfo(staffId, data);
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'STAFF_PKI_UPDATE_SIGNING_INFO', undefined, `Updated signing info for staff ${staffId}`);
+        return { success: true };
+      }),
+    // ── Legacy assign/revoke (kept for backward compat) ───────────────────
     assign: adminProcedure
       .input(z.object({ userId: z.number(), staffName: z.string(), department: z.string().optional(), jobTitle: z.string().optional(), certId: z.number().optional() }))
       .mutation(async ({ ctx, input }) => {
         const id = await createStaffPkiEntry(input);
         await logAction(ctx.user.id, ctx.user.email ?? null, 'STAFF_PKI_ASSIGN', undefined, `Assigned PKI to staff: ${input.staffName}`);
         return { id };
-      }),
-    revoke: adminProcedure
-      .input(z.object({ id: z.number() }))
-      .mutation(async ({ ctx, input }) => {
-        await deleteStaffPkiEntry(input.id);
-        await logAction(ctx.user.id, ctx.user.email ?? null, 'STAFF_PKI_REVOKE', undefined, `Revoked staff PKI entry #${input.id}`);
-        return { success: true };
       }),
   }),
 

@@ -1196,3 +1196,319 @@ export async function getRoutingAudit(routingId: number): Promise<RoutingAudit[]
     await conn.end();
   }
 }
+
+// ─── Staff Members (PKI provisioning) ─────────────────────────────────────────
+export interface StaffMemberRow {
+  id: number;
+  staff_id: string;
+  first_name: string;
+  last_name: string;
+  full_name: string;
+  email: string;
+  department: string | null;
+  job_title: string | null;
+  hire_date: string | null;
+  status: string;
+  pki_status: string;
+  cert_serial: string | null;
+  fingerprint: string | null;
+  cert_not_before: string | null;
+  cert_not_after: string | null;
+  p12_password: string | null;
+  public_key_pem: string | null;
+  certificate_pem: string | null;
+  provisioned_at: string | null;
+  signer_role_title: string | null;
+  address_line1: string | null;
+  address_line2: string | null;
+  city: string | null;
+  postal_code: string | null;
+  state_province: string | null;
+  country_region: string | null;
+  commitment_type: string | null;
+  purpose_for_signing: string | null;
+}
+
+export async function listStaffMembers(opts?: {
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  department?: string;
+  pkiStatus?: string;
+}): Promise<{ staff: StaffMemberRow[]; total: number }> {
+  const conn = await getRawPool();
+  try {
+    const page = opts?.page ?? 1;
+    const pageSize = opts?.pageSize ?? 20;
+    const offset = (page - 1) * pageSize;
+    const conditions: string[] = [];
+    const params: any[] = [];
+    if (opts?.search) {
+      conditions.push("(fullName LIKE ? OR email LIKE ? OR staffId LIKE ? OR jobTitle LIKE ?)");
+      const s = `%${opts.search}%`;
+      params.push(s, s, s, s);
+    }
+    if (opts?.department) {
+      conditions.push("department = ?");
+      params.push(opts.department);
+    }
+    if (opts?.pkiStatus) {
+      conditions.push("pkiStatus = ?");
+      params.push(opts.pkiStatus);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+    const [countRows] = await conn.execute(
+      `SELECT COUNT(*) as cnt FROM staffMembers ${where}`,
+      params
+    );
+    const total = (countRows as any[])[0]?.cnt ?? 0;
+    const dataParams = [...params, pageSize, offset];
+    const [rows] = await conn.execute(
+      `SELECT id, staffId as staff_id, firstName as first_name, lastName as last_name,
+       fullName as full_name, email, department, jobTitle as job_title, hireDate as hire_date,
+       status, pkiStatus as pki_status, certSerial as cert_serial, fingerprint,
+       certNotBefore as cert_not_before, certNotAfter as cert_not_after,
+       p12Password as p12_password, publicKeyPem as public_key_pem, certificatePem as certificate_pem,
+       provisionedAt as provisioned_at, signerRoleTitle as signer_role_title,
+       addressLine1 as address_line1, addressLine2 as address_line2, city,
+       postalCode as postal_code, stateProvince as state_province, countryRegion as country_region,
+       commitmentType as commitment_type, purposeForSigning as purpose_for_signing
+       FROM staffMembers ${where} ORDER BY fullName ASC LIMIT ? OFFSET ?`,
+      dataParams
+    );
+    return { staff: rows as StaffMemberRow[], total: Number(total) };
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function getStaffMemberByStaffId(staffId: string): Promise<StaffMemberRow | null> {
+  const conn = await getRawPool();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT id, staffId as staff_id, firstName as first_name, lastName as last_name,
+       fullName as full_name, email, department, jobTitle as job_title, hireDate as hire_date,
+       status, pkiStatus as pki_status, certSerial as cert_serial, fingerprint,
+       certNotBefore as cert_not_before, certNotAfter as cert_not_after,
+       p12Password as p12_password, publicKeyPem as public_key_pem, certificatePem as certificate_pem,
+       provisionedAt as provisioned_at, signerRoleTitle as signer_role_title,
+       addressLine1 as address_line1, addressLine2 as address_line2, city,
+       postalCode as postal_code, stateProvince as state_province, countryRegion as country_region,
+       commitmentType as commitment_type, purposeForSigning as purpose_for_signing
+       FROM staffMembers WHERE staffId = ?`,
+      [staffId]
+    );
+    return (rows as StaffMemberRow[])[0] ?? null;
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function getStaffMemberStats(): Promise<{
+  total: number;
+  provisioned: number;
+  pending: number;
+  revoked: number;
+  expiringSoon: number;
+}> {
+  const conn = await getRawPool();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT
+         COUNT(*) as total,
+         SUM(CASE WHEN pkiStatus = 'provisioned' THEN 1 ELSE 0 END) as provisioned,
+         SUM(CASE WHEN pkiStatus = 'pending' THEN 1 ELSE 0 END) as pending,
+         SUM(CASE WHEN pkiStatus = 'revoked' THEN 1 ELSE 0 END) as revoked,
+         SUM(CASE WHEN pkiStatus = 'provisioned' AND certNotAfter IS NOT NULL
+              AND STR_TO_DATE(certNotAfter, '%Y-%m-%d') <= DATE_ADD(NOW(), INTERVAL 30 DAY)
+              AND STR_TO_DATE(certNotAfter, '%Y-%m-%d') > NOW()
+              THEN 1 ELSE 0 END) as expiringSoon
+       FROM staffMembers`
+    );
+    const r = (rows as any[])[0] ?? {};
+    return {
+      total: Number(r.total ?? 0),
+      provisioned: Number(r.provisioned ?? 0),
+      pending: Number(r.pending ?? 0),
+      revoked: Number(r.revoked ?? 0),
+      expiringSoon: Number(r.expiringSoon ?? 0),
+    };
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function getStaffDepartments(): Promise<string[]> {
+  const conn = await getRawPool();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT DISTINCT department FROM staffMembers WHERE department IS NOT NULL ORDER BY department ASC`
+    );
+    return (rows as any[]).map(r => r.department).filter(Boolean);
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function insertStaffMember(data: {
+  staffId: string;
+  firstName: string;
+  lastName: string;
+  fullName: string;
+  email: string;
+  department?: string;
+  jobTitle?: string;
+  hireDate?: string;
+}): Promise<number> {
+  const conn = await getRawPool();
+  try {
+    const [result] = await conn.execute(
+      `INSERT INTO staffMembers (staffId, firstName, lastName, fullName, email, department, jobTitle, hireDate, status, pkiStatus)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', 'pending')`,
+      [data.staffId, data.firstName, data.lastName, data.fullName, data.email,
+       data.department ?? null, data.jobTitle ?? null, data.hireDate ?? null]
+    );
+    return (result as any).insertId as number;
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function updateStaffMemberPki(staffId: string, data: {
+  pkiStatus: string;
+  certSerial?: string;
+  fingerprint?: string;
+  certNotBefore?: string;
+  certNotAfter?: string;
+  p12Password?: string;
+  publicKeyPem?: string;
+  certificatePem?: string;
+  provisionedAt?: Date;
+}): Promise<void> {
+  const conn = await getRawPool();
+  try {
+    const fields: string[] = ["pkiStatus = ?"];
+    const values: any[] = [data.pkiStatus];
+    if (data.certSerial !== undefined) { fields.push("certSerial = ?"); values.push(data.certSerial); }
+    if (data.fingerprint !== undefined) { fields.push("fingerprint = ?"); values.push(data.fingerprint); }
+    if (data.certNotBefore !== undefined) { fields.push("certNotBefore = ?"); values.push(data.certNotBefore); }
+    if (data.certNotAfter !== undefined) { fields.push("certNotAfter = ?"); values.push(data.certNotAfter); }
+    if (data.p12Password !== undefined) { fields.push("p12Password = ?"); values.push(data.p12Password); }
+    if (data.publicKeyPem !== undefined) { fields.push("publicKeyPem = ?"); values.push(data.publicKeyPem); }
+    if (data.certificatePem !== undefined) { fields.push("certificatePem = ?"); values.push(data.certificatePem); }
+    if (data.provisionedAt !== undefined) { fields.push("provisionedAt = ?"); values.push(data.provisionedAt); }
+    values.push(staffId);
+    await conn.execute(`UPDATE staffMembers SET ${fields.join(", ")} WHERE staffId = ?`, values);
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function updateStaffSigningInfo(staffId: string, data: {
+  signerRoleTitle?: string;
+  addressLine1?: string;
+  addressLine2?: string;
+  city?: string;
+  postalCode?: string;
+  stateProvince?: string;
+  countryRegion?: string;
+  commitmentType?: string;
+  purposeForSigning?: string;
+}): Promise<void> {
+  const conn = await getRawPool();
+  try {
+    const fields: string[] = [];
+    const values: any[] = [];
+    if (data.signerRoleTitle !== undefined) { fields.push("signerRoleTitle = ?"); values.push(data.signerRoleTitle); }
+    if (data.addressLine1 !== undefined) { fields.push("addressLine1 = ?"); values.push(data.addressLine1); }
+    if (data.addressLine2 !== undefined) { fields.push("addressLine2 = ?"); values.push(data.addressLine2); }
+    if (data.city !== undefined) { fields.push("city = ?"); values.push(data.city); }
+    if (data.postalCode !== undefined) { fields.push("postalCode = ?"); values.push(data.postalCode); }
+    if (data.stateProvince !== undefined) { fields.push("stateProvince = ?"); values.push(data.stateProvince); }
+    if (data.countryRegion !== undefined) { fields.push("countryRegion = ?"); values.push(data.countryRegion); }
+    if (data.commitmentType !== undefined) { fields.push("commitmentType = ?"); values.push(data.commitmentType); }
+    if (data.purposeForSigning !== undefined) { fields.push("purposeForSigning = ?"); values.push(data.purposeForSigning); }
+    if (fields.length === 0) return;
+    values.push(staffId);
+    await conn.execute(`UPDATE staffMembers SET ${fields.join(", ")} WHERE staffId = ?`, values);
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function getProvisioningJobStatus(): Promise<{
+  running: boolean;
+  total: number;
+  provisioned: number;
+  failed: number;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+  error: string | null;
+}> {
+  const conn = await getRawPool();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT * FROM provisioningJob ORDER BY id DESC LIMIT 1`
+    );
+    const r = (rows as any[])[0];
+    if (!r) return { running: false, total: 0, provisioned: 0, failed: 0, startedAt: null, finishedAt: null, error: null };
+    return {
+      running: Boolean(r.running),
+      total: Number(r.total ?? 0),
+      provisioned: Number(r.provisioned ?? 0),
+      failed: Number(r.failed ?? 0),
+      startedAt: r.startedAt ? new Date(r.startedAt) : null,
+      finishedAt: r.finishedAt ? new Date(r.finishedAt) : null,
+      error: r.error ?? null,
+    };
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function updateProvisioningJob(data: {
+  running?: boolean;
+  total?: number;
+  provisioned?: number;
+  failed?: number;
+  startedAt?: Date | null;
+  finishedAt?: Date | null;
+  error?: string | null;
+}): Promise<void> {
+  const conn = await getRawPool();
+  try {
+    const fields: string[] = [];
+    const values: any[] = [];
+    if (data.running !== undefined) { fields.push("running = ?"); values.push(data.running ? 1 : 0); }
+    if (data.total !== undefined) { fields.push("total = ?"); values.push(data.total); }
+    if (data.provisioned !== undefined) { fields.push("provisioned = ?"); values.push(data.provisioned); }
+    if (data.failed !== undefined) { fields.push("failed = ?"); values.push(data.failed); }
+    if (data.startedAt !== undefined) { fields.push("startedAt = ?"); values.push(data.startedAt); }
+    if (data.finishedAt !== undefined) { fields.push("finishedAt = ?"); values.push(data.finishedAt); }
+    if (data.error !== undefined) { fields.push("error = ?"); values.push(data.error); }
+    if (fields.length === 0) return;
+    // Upsert: update the single job row (id=1) or insert if missing
+    const [existRows] = await conn.execute(`SELECT id FROM provisioningJob LIMIT 1`);
+    if ((existRows as any[]).length === 0) {
+      await conn.execute(
+        `INSERT INTO provisioningJob (running, total, provisioned, failed) VALUES (0, 0, 0, 0)`
+      );
+    }
+    await conn.execute(
+      `UPDATE provisioningJob SET ${fields.join(", ")} ORDER BY id LIMIT 1`,
+      values
+    );
+  } finally {
+    await conn.end();
+  }
+}
+
+export async function countStaffMembersTotal(): Promise<number> {
+  const conn = await getRawPool();
+  try {
+    const [rows] = await conn.execute(`SELECT COUNT(*) as cnt FROM staffMembers`);
+    return Number((rows as any[])[0]?.cnt ?? 0);
+  } finally {
+    await conn.end();
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "query": "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'staffPki' ORDER BY ORDINAL_POSITION;",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'staffPki' ORDER BY ORDINAL_POSITION;",
+  "rows": [
+    {
+      "COLUMN_NAME": "id",
+      "DATA_TYPE": "int"
+    },
+    {
+      "COLUMN_NAME": "userId",
+      "DATA_TYPE": "int"
+    },
+    {
+      "COLUMN_NAME": "staffName",
+      "DATA_TYPE": "varchar"
+    },
+    {
+      "COLUMN_NAME": "department",
+      "DATA_TYPE": "varchar"
+    },
+    {
+      "COLUMN_NAME": "jobTitle",
+      "DATA_TYPE": "varchar"
+    },
+    {
+      "COLUMN_NAME": "certId",
+      "DATA_TYPE": "int"
+    },
+    {
+      "COLUMN_NAME": "status",
+      "DATA_TYPE": "varchar"
+    },
+    {
+      "COLUMN_NAME": "assignedAt",
+      "DATA_TYPE": "timestamp"
+    }
+  ],
+  "messages": [],
+  "stdout": "COLUMN_NAME\tDATA_TYPE\nid\tint\nuserId\tint\nstaffName\tvarchar\ndepartment\tvarchar\njobTitle\tvarchar\ncertId\tint\nstatus\tvarchar\nassignedAt\ttimestamp\n",
+  "stderr": "",
+  "execution_time_ms": 1571
+}

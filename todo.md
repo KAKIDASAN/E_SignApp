@@ -139,3 +139,19 @@
 - [x] Frontend: SignDocument.tsx — integrated SendToNextUserDialog; "Send to Next User" button appears after successful signing; access key displayed in blue banner
 - [x] All 55 vitest tests passing
 - [x] Checkpoint saved
+
+## Bug Fixes (Round 12)
+- [x] Fix staffPki.stats — missing procedure on /staff-pki page
+- [x] Fix staffPki.departments — missing procedure on /staff-pki page
+- [x] Fix staffPki.provisioningStatus — missing procedure on /staff-pki page
+- [x] Add staffPki.seed — seed staff from users table
+- [x] Add staffPki.startProvisioning — bulk background provisioning job
+- [x] Add staffPki.provision — provision single staff member certificate
+- [x] Add staffPki.revoke — revoke staff certificate (now uses staffId string)
+- [x] Add staffPki.downloadP12 — download P12 file for staff member
+- [x] Add staffPki.exportBundle — export cert + P12 bundle for staff member
+- [x] Add staffPki.updateSigningInfo — update Word/PDF signing info for staff
+- [x] Update staffPki.list — now supports pagination, search, department, pkiStatus filters
+- [x] Create staffMembers table (full PKI staff directory with cert fields)
+- [x] Create provisioningJob table (tracks background provisioning job state)
+- [x] All 55 tests still passing
