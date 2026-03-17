@@ -1,0 +1,9 @@
+{
+  "query": "\nALTER TABLE signedDocuments\n  ADD COLUMN IF NOT EXISTS pkcs7Package LONGTEXT NULL,\n  ADD COLUMN IF NOT EXISTS sigValue TEXT NULL,\n  ADD COLUMN IF NOT EXISTS docHash VARCHAR(128) NULL,\n  ADD COLUMN IF NOT EXISTS tsaTimestamp TEXT NULL,\n  ADD COLUMN IF NOT EXISTS tsaServer VARCHAR(512) NULL,\n  ADD COLUMN IF NOT EXISTS verifyStatus VARCHAR(32) NULL DEFAULT 'PENDING',\n  ADD COLUMN IF NOT EXISTS verifiedAt DATETIME NULL,\n  ADD COLUMN IF NOT EXISTS sigPurpose VARCHAR(256) NULL,\n  ADD COLUMN IF NOT EXISTS certChain JSON NULL,\n  ADD COLUMN IF NOT EXISTS signerCert TEXT NULL;\n",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute \nALTER TABLE signedDocuments\n  ADD COLUMN IF NOT EXISTS pkcs7Package LONGTEXT NULL,\n  ADD COLUMN IF NOT EXISTS sigValue TEXT NULL,\n  ADD COLUMN IF NOT EXISTS docHash VARCHAR(128) NULL,\n  ADD COLUMN IF NOT EXISTS tsaTimestamp TEXT NULL,\n  ADD COLUMN IF NOT EXISTS tsaServer VARCHAR(512) NULL,\n  ADD COLUMN IF NOT EXISTS verifyStatus VARCHAR(32) NULL DEFAULT 'PENDING',\n  ADD COLUMN IF NOT EXISTS verifiedAt DATETIME NULL,\n  ADD COLUMN IF NOT EXISTS sigPurpose VARCHAR(256) NULL,\n  ADD COLUMN IF NOT EXISTS certChain JSON NULL,\n  ADD COLUMN IF NOT EXISTS signerCert TEXT NULL;\n",
+  "rows": [],
+  "messages": [],
+  "stdout": "",
+  "stderr": "",
+  "execution_time_ms": 2914
+}

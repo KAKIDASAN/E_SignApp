@@ -168,3 +168,17 @@
 - [x] Fix hsm.testConnection to accept optional config input
 - [x] Fix hsm.createKey to accept full input and return full response
 - [x] All 55 tests still passing
+
+## PKI Signing Engine Upgrade (Round 14 — Complete)
+- [x] DB: Add pkcs7Package, sigValue, tsaTimestamp, tsaServer, verifyStatus, verifiedAt, sigPurpose, docHash, signerCert, certChain columns to signedDocuments table
+- [x] DB: Create pihSignatures enterprise audit trail table
+- [x] Upgrade keyVaultService.ts: AES-256-GCM encryption (replaces AES-256-CBC), timing-safe key comparison
+- [x] Upgrade documentSigningService.ts: full PKCS#7 CMS SignedData with cert chain, signing time, messageDigest authenticated attribute
+- [x] RFC 3161 TSA client: request timestamp token from FreeTSA.org, embed as unsigned attribute in PKCS#7
+- [x] Verify engine: hash integrity check (timing-safe), cert validity/expiry, TSA token detection
+- [x] signing.sign: persist all PKI fields + insert pihSignatures row + rich return (docHash, algorithm, certSerial, certSubject, certIssuer, certNotBefore, certNotAfter, timestampUsed, tsaServer)
+- [x] signing.verify: new procedure — verify PKCS#7 package, update verifyStatus in DB
+- [x] signing.downloadPkcs7: new procedure — download raw .p7s file
+- [x] signing.listPihSignatures: new procedure — enterprise audit trail query
+- [x] SignDocument.tsx: add Commitment Type dropdown (sigPurpose), RFC 3161 toggle (useTimestamp), full PKI result panel (algorithm, docHash, certSerial, certSubject, certIssuer, validity, TSA status)
+- [x] All 55 tests passing

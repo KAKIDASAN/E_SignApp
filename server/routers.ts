@@ -137,7 +137,8 @@ import { storagePut } from "./storage";
 import { runValidation } from "./validationOrchestrator";
 import { generateRsaKeyPair, generateEccKeyPair } from "./keyVaultService";
 import { createRootCa, createIntermediateCa, issueCertificate, generateCsr, parseCertificatePem, generateCrl } from "./internalCaService";
-import { signDocument, importP12Certificate, importPemCertificate, computeDocumentHash } from "./documentSigningService";
+import { signDocument, verifySignature, importP12Certificate, importPemCertificate, computeDocumentHash } from "./documentSigningService";
+import { timingSafeEqual } from "./keyVaultService";
 
 // ─── Admin guard ──────────────────────────────────────────────────────────────
 const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
@@ -866,15 +867,16 @@ export const appRouter = router({
         certId: z.number(),
         reason: z.string().optional(),
         location: z.string().optional(),
+        sigPurpose: z.string().optional(),
+        useTimestamp: z.boolean().optional(),
+        tsaUrl: z.string().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
         const cert = await getPkiCertificateById(input.certId);
         if (!cert || cert.userId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND", message: "Certificate not found" });
         if (!cert.certPem) throw new TRPCError({ code: "BAD_REQUEST", message: "Certificate has no PEM data" });
-
         const encryptedPrivateKey = (cert as Record<string, unknown>).encryptedPrivateKey as string | null;
         if (!encryptedPrivateKey) throw new TRPCError({ code: "BAD_REQUEST", message: "No private key associated with this certificate" });
-
         const fileBuffer = Buffer.from(input.fileBase64, "base64");
         const signingResult = await signDocument({
           pdfBuffer: fileBuffer,
@@ -883,12 +885,13 @@ export const appRouter = router({
           reason: input.reason,
           location: input.location,
           signerName: cert.commonName ?? undefined,
+          sigPurpose: input.sigPurpose,
+          useTimestamp: input.useTimestamp,
+          tsaUrl: input.tsaUrl,
         });
-
         const suffix = Date.now().toString(36);
         const signedKey = `signed/${ctx.user.id}-${suffix}-signed-${input.fileName}`;
         const { url: signedUrl } = await storagePut(signedKey, fileBuffer, "application/pdf");
-
         const docId = await createSignedDocument({
           userId: ctx.user.id,
           originalName: input.fileName,
@@ -902,15 +905,146 @@ export const appRouter = router({
           signatureHash: signingResult.signatureHash,
           fileSize: input.fileSize,
         });
-
-        await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_SIGN", docId, `Signed document: ${input.fileName} with cert: ${cert.commonName}`);
-        return { id: docId, signedUrl, signatureHash: signingResult.signatureHash, signerName: signingResult.signerName };
+        // Persist extended PKI fields
+        try {
+          const pool = getRawPool();
+          await pool.execute(
+            `UPDATE signedDocuments SET
+              pkcs7Package = ?, sigValue = ?, docHash = ?,
+              tsaTimestamp = ?, tsaServer = ?,
+              verifyStatus = 'SIGNED', sigPurpose = ?,
+              signerCert = ?, certChain = ?
+            WHERE id = ?`,
+            [
+              signingResult.pkcs7Base64,
+              signingResult.sigValue,
+              signingResult.docHash,
+              signingResult.tsaTimestamp,
+              signingResult.tsaServer,
+              input.sigPurpose ?? null,
+              signingResult.signerCert,
+              JSON.stringify(signingResult.certChain),
+              docId,
+            ]
+          );
+        } catch (dbErr) {
+          console.warn("[signing.sign] Failed to persist PKI fields:", (dbErr as Error).message);
+        }
+        // Insert into pihSignatures enterprise audit trail
+        try {
+          const pool = getRawPool();
+          await pool.execute(
+            `INSERT INTO pihSignatures
+              (doc_id, sig_type, sig_purpose, doc_hash, sig_value, pkcs7_package,
+               tsa_timestamp, tsa_server, verify_status, signer_name, signer_email,
+               cert_serial, cert_subject, cert_issuer, cert_not_before, cert_not_after,
+               cert_pem, algorithm, signed_at)
+             VALUES (?, 'PKCS7', ?, ?, ?, ?, ?, ?, 'SIGNED', ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+            [
+              docId,
+              input.sigPurpose ?? null,
+              signingResult.docHash,
+              signingResult.sigValue,
+              signingResult.pkcs7Base64,
+              signingResult.tsaTimestamp,
+              signingResult.tsaServer,
+              signingResult.signerName,
+              signingResult.signerEmail,
+              signingResult.certSerial,
+              signingResult.certSubject,
+              signingResult.certIssuer,
+              signingResult.certNotBefore,
+              signingResult.certNotAfter,
+              signingResult.signerCert,
+              signingResult.algorithm,
+            ]
+          );
+        } catch (pihErr) {
+          console.warn("[signing.sign] Failed to insert pihSignatures:", (pihErr as Error).message);
+        }
+        await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_SIGN", docId,
+          `Signed: ${input.fileName} | algo: ${signingResult.algorithm} | tsa: ${signingResult.timestampUsed} | hash: ${signingResult.docHash.substring(0, 16)}...`);
+        return {
+          id: docId,
+          signedUrl,
+          signatureHash: signingResult.signatureHash,
+          signerName: signingResult.signerName,
+          docHash: signingResult.docHash,
+          algorithm: signingResult.algorithm,
+          certSerial: signingResult.certSerial,
+          certSubject: signingResult.certSubject,
+          certIssuer: signingResult.certIssuer,
+          certNotBefore: signingResult.certNotBefore,
+          certNotAfter: signingResult.certNotAfter,
+          timestampUsed: signingResult.timestampUsed,
+          tsaServer: signingResult.tsaServer,
+        };
       }),
-
+    verify: protectedProcedure
+      .input(z.object({ docId: z.number(), fileBase64: z.string().optional() }))
+      .mutation(async ({ ctx, input }) => {
+        const pool = getRawPool();
+        const [rows] = await pool.execute(
+          `SELECT pkcs7Package, docHash, signedFileUrl FROM signedDocuments WHERE id = ? AND userId = ?`,
+          [input.docId, ctx.user.id]
+        ) as [Record<string, unknown>[], unknown];
+        if (!rows || rows.length === 0) throw new TRPCError({ code: "NOT_FOUND", message: "Document not found" });
+        const row = rows[0];
+        const pkcs7Base64 = row.pkcs7Package as string | null;
+        if (!pkcs7Base64) throw new TRPCError({ code: "BAD_REQUEST", message: "No PKCS#7 package stored for this document" });
+        let docBuffer: Buffer;
+        if (input.fileBase64) {
+          docBuffer = Buffer.from(input.fileBase64, "base64");
+        } else {
+          const storedHash = row.docHash as string | null;
+          if (!storedHash) throw new TRPCError({ code: "BAD_REQUEST", message: "No document hash stored" });
+          docBuffer = Buffer.from(storedHash, "hex");
+        }
+        const result = verifySignature(pkcs7Base64, docBuffer);
+        try {
+          await pool.execute(
+            `UPDATE signedDocuments SET verifyStatus = ?, verifiedAt = NOW() WHERE id = ?`,
+            [result.status, input.docId]
+          );
+          await pool.execute(
+            `UPDATE pihSignatures SET verify_status = ?, verified_at = NOW() WHERE doc_id = ?`,
+            [result.status, input.docId]
+          );
+        } catch { /* non-critical */ }
+        await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_VERIFY", input.docId,
+          `Verification: ${result.status} | hashOk: ${result.hashIntegrity} | certValid: ${result.certValid}`);
+        return result;
+      }),
+    downloadPkcs7: protectedProcedure
+      .input(z.object({ docId: z.number() }))
+      .query(async ({ ctx, input }) => {
+        const pool = getRawPool();
+        const [rows] = await pool.execute(
+          `SELECT pkcs7Package, originalName FROM signedDocuments WHERE id = ? AND userId = ?`,
+          [input.docId, ctx.user.id]
+        ) as [Record<string, unknown>[], unknown];
+        if (!rows || rows.length === 0) throw new TRPCError({ code: "NOT_FOUND" });
+        const row = rows[0];
+        if (!row.pkcs7Package) throw new TRPCError({ code: "BAD_REQUEST", message: "No PKCS#7 package stored" });
+        return {
+          pkcs7Base64: row.pkcs7Package as string,
+          fileName: `${(row.originalName as string).replace(/\.[^.]+$/, "")}.p7s`,
+        };
+      }),
+    listPihSignatures: protectedProcedure
+      .input(z.object({ page: z.number().default(1), pageSize: z.number().default(20) }).optional())
+      .query(async ({ ctx }) => {
+        const pool = getRawPool();
+        const [rows] = await pool.execute(
+          `SELECT ps.*, sd.originalName FROM pihSignatures ps
+           LEFT JOIN signedDocuments sd ON ps.doc_id = sd.id
+           ORDER BY ps.signed_at DESC LIMIT 100`
+        ) as [Record<string, unknown>[], unknown];
+        return rows;
+      }),
     list: protectedProcedure.query(async ({ ctx }) => {
       return listSignedDocuments(ctx.user.id);
     }),
-
     getById: protectedProcedure
       .input(z.object({ id: z.number() }))
       .query(async ({ ctx, input }) => {
@@ -918,7 +1052,6 @@ export const appRouter = router({
         if (!doc || doc.userId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND" });
         return doc;
       }),
-
     computeHash: protectedProcedure
       .input(z.object({ fileBase64: z.string() }))
       .mutation(async ({ input }) => {

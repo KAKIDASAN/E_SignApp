@@ -5,11 +5,21 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { trpc } from "@/lib/trpc";
 import { useLocation } from "wouter";
-import { PenLine, Upload, CheckCircle, AlertCircle, Loader2, FileText, ShieldCheck, Hash, Send, Key } from "lucide-react";
+import { PenLine, Upload, CheckCircle, AlertCircle, Loader2, FileText, ShieldCheck, Hash, Send, Key, Clock, Shield, Award, Lock } from "lucide-react";
 import { SendToNextUserDialog } from "@/components/SendToNextUserDialog";
+
+const SIG_PURPOSES = [
+  "Approved this document",
+  "Created this document",
+  "Reviewed this document",
+  "Certified this document",
+  "Witnessed this document",
+  "Acknowledged this document",
+];
 
 export default function SignDocument() {
   const [, navigate] = useLocation();
@@ -18,8 +28,15 @@ export default function SignDocument() {
   const [certId, setCertId] = useState("");
   const [reason, setReason] = useState("");
   const [location, setLocation] = useState("");
+  const [sigPurpose, setSigPurpose] = useState("Approved this document");
+  const [useTimestamp, setUseTimestamp] = useState(true);
   const [documentHash, setDocumentHash] = useState<string | null>(null);
-  const [result, setResult] = useState<{ id: number; signedUrl: string; signatureHash: string; signerName: string | null } | null>(null);
+  const [result, setResult] = useState<{
+    id: number; signedUrl: string; signatureHash: string; signerName: string | null;
+    docHash?: string; algorithm?: string; certSerial?: string; certSubject?: string;
+    certIssuer?: string; certNotBefore?: Date; certNotAfter?: Date;
+    timestampUsed?: boolean; tsaServer?: string | null;
+  } | null>(null);
   const [showSendDialog, setShowSendDialog] = useState(false);
   const [routingResult, setRoutingResult] = useState<{ routingId: number; accessKey: string; toUserName: string | null } | null>(null);
 
@@ -76,6 +93,8 @@ export default function SignDocument() {
       certId: parseInt(certId),
       reason: reason || undefined,
       location: location || undefined,
+      sigPurpose: sigPurpose || undefined,
+      useTimestamp,
     });
   };
 
@@ -86,7 +105,7 @@ export default function SignDocument() {
           <PenLine className="h-6 w-6 text-primary" />
           Sign Document
         </h1>
-        <p className="text-muted-foreground mt-1">Apply a cryptographic digital signature to a PDF document using your certificate.</p>
+        <p className="text-muted-foreground mt-1">Apply a cryptographic PKCS#7 digital signature with optional RFC 3161 timestamp.</p>
       </div>
 
       {result ? (
@@ -98,14 +117,75 @@ export default function SignDocument() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* PKI Details Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="rounded-lg bg-muted/30 p-3">
                 <p className="text-xs text-muted-foreground mb-1">Signer</p>
                 <p className="text-sm font-medium text-foreground">{result.signerName ?? "Unknown"}</p>
               </div>
               <div className="rounded-lg bg-muted/30 p-3">
-                <p className="text-xs text-muted-foreground mb-1">Signature Hash</p>
-                <code className="text-xs font-mono text-muted-foreground break-all">{result.signatureHash.substring(0, 32)}...</code>
+                <div className="flex items-center gap-1 mb-1">
+                  <Lock className="h-3 w-3 text-primary" />
+                  <p className="text-xs text-muted-foreground">Algorithm</p>
+                </div>
+                <p className="text-sm font-mono font-medium text-foreground">{result.algorithm ?? "SHA256withRSA"}</p>
+              </div>
+              <div className="rounded-lg bg-muted/30 p-3">
+                <div className="flex items-center gap-1 mb-1">
+                  <Clock className="h-3 w-3 text-primary" />
+                  <p className="text-xs text-muted-foreground">RFC 3161 Timestamp</p>
+                </div>
+                {result.timestampUsed ? (
+                  <div className="flex items-center gap-1">
+                    <Shield className="h-3.5 w-3.5 text-green-400" />
+                    <p className="text-xs text-green-400 font-medium">{result.tsaServer ?? "FreeTSA.org"}</p>
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">Not applied</p>
+                )}
+              </div>
+              {result.certSerial && (
+                <div className="rounded-lg bg-muted/30 p-3">
+                  <div className="flex items-center gap-1 mb-1">
+                    <Award className="h-3 w-3 text-primary" />
+                    <p className="text-xs text-muted-foreground">Certificate Serial</p>
+                  </div>
+                  <code className="text-xs font-mono text-foreground">{result.certSerial}</code>
+                </div>
+              )}
+              {result.docHash && (
+                <div className="rounded-lg bg-muted/30 p-3 col-span-full">
+                  <div className="flex items-center gap-1 mb-1">
+                    <Hash className="h-3 w-3 text-primary" />
+                    <p className="text-xs text-muted-foreground">Document SHA-256 Hash</p>
+                  </div>
+                  <code className="text-xs font-mono text-muted-foreground break-all">{result.docHash}</code>
+                </div>
+              )}
+              {result.certSubject && (
+                <div className="rounded-lg bg-muted/30 p-3 col-span-full">
+                  <p className="text-xs text-muted-foreground mb-1">Certificate Subject DN</p>
+                  <p className="text-xs font-mono text-foreground break-all">{result.certSubject}</p>
+                </div>
+              )}
+              {result.certIssuer && (
+                <div className="rounded-lg bg-muted/30 p-3 col-span-full">
+                  <p className="text-xs text-muted-foreground mb-1">Certificate Issuer DN</p>
+                  <p className="text-xs font-mono text-foreground break-all">{result.certIssuer}</p>
+                </div>
+              )}
+              {(result.certNotBefore || result.certNotAfter) && (
+                <div className="rounded-lg bg-muted/30 p-3 col-span-full">
+                  <p className="text-xs text-muted-foreground mb-1">Certificate Validity</p>
+                  <p className="text-xs text-foreground">
+                    {result.certNotBefore ? new Date(result.certNotBefore).toLocaleDateString() : "?"} —{" "}
+                    {result.certNotAfter ? new Date(result.certNotAfter).toLocaleDateString() : "?"}
+                  </p>
+                </div>
+              )}
+              <div className="rounded-lg bg-muted/30 p-3 col-span-full">
+                <p className="text-xs text-muted-foreground mb-1">PKCS#7 Signature Hash</p>
+                <code className="text-xs font-mono text-muted-foreground break-all">{result.signatureHash.substring(0, 48)}...</code>
               </div>
             </div>
 
@@ -195,7 +275,7 @@ export default function SignDocument() {
           <Card className="border-border bg-card">
             <CardHeader>
               <CardTitle className="text-foreground">Signing Options</CardTitle>
-              <CardDescription>Select certificate and optional metadata</CardDescription>
+              <CardDescription>Select certificate and signature metadata</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="space-y-2">
@@ -229,6 +309,20 @@ export default function SignDocument() {
               </div>
 
               <div className="space-y-2">
+                <Label className="text-foreground">Commitment Type</Label>
+                <Select value={sigPurpose} onValueChange={setSigPurpose}>
+                  <SelectTrigger className="bg-background border-border">
+                    <SelectValue placeholder="Select commitment type..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SIG_PURPOSES.map((p) => (
+                      <SelectItem key={p} value={p}>{p}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
                 <Label className="text-foreground">Reason (optional)</Label>
                 <Input placeholder="e.g., Approved for release" value={reason} onChange={(e) => setReason(e.target.value)} className="bg-background border-border" />
               </div>
@@ -238,13 +332,25 @@ export default function SignDocument() {
                 <Input placeholder="e.g., New York, USA" value={location} onChange={(e) => setLocation(e.target.value)} className="bg-background border-border" />
               </div>
 
+              <div className="flex items-center justify-between rounded-lg bg-muted/30 border border-border p-3">
+                <div>
+                  <p className="text-sm font-medium text-foreground flex items-center gap-1.5">
+                    <Clock className="h-3.5 w-3.5 text-primary" />
+                    RFC 3161 Timestamp
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-0.5">Embed a trusted timestamp from FreeTSA.org</p>
+                </div>
+                <Switch checked={useTimestamp} onCheckedChange={setUseTimestamp} />
+              </div>
+
               <div className="rounded-lg bg-muted/30 border border-border p-3 space-y-1">
                 <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">What happens when you sign</p>
                 <ul className="text-xs text-muted-foreground space-y-1">
-                  <li>• A PKCS#7 detached signature is created</li>
-                  <li>• The document SHA-256 hash is cryptographically signed</li>
-                  <li>• Signature is embedded in the PDF /Contents field</li>
-                  <li>• The signed document is stored securely in S3</li>
+                  <li>• SHA-256 document hash is computed</li>
+                  <li>• RSA/ECDSA signature is applied with your private key</li>
+                  <li>• PKCS#7 CMS SignedData package is assembled with cert chain</li>
+                  {useTimestamp && <li>• RFC 3161 timestamp token is embedded from FreeTSA.org</li>}
+                  <li>• Commitment type and signing time are embedded in authenticated attributes</li>
                 </ul>
               </div>
 
@@ -254,7 +360,7 @@ export default function SignDocument() {
                 disabled={!file || !certId || signMutation.isPending}
               >
                 {signMutation.isPending ? (
-                  <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Signing...</>
+                  <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Signing{useTimestamp ? " & Timestamping" : ""}...</>
                 ) : (
                   <><PenLine className="h-4 w-4 mr-2" /> Sign Document</>
                 )}
