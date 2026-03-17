@@ -162,6 +162,77 @@ function verifySignatureIntegrity(signedBytes: Buffer, pkcs7Der: Buffer): { vali
 
 export async function runValidation(pdfBuffer: Buffer, filename: string): Promise<ValidationReport> {
   const validatedAt = new Date().toISOString();
+
+  // ── DOCX / OOXML branch ────────────────────────────────────────────────────
+  // .docx files are ZIP archives with _xmlsignatures/sig*.xml — they MUST NOT
+  // be parsed as PDFs. Route them through verifyDocx() which implements the
+  // correct XMLDSig / OOXML verification per ECMA-376 §13.2.4.
+  const lowerName = filename.toLowerCase();
+  const isDocx = lowerName.endsWith('.docx') || lowerName.endsWith('.docm') || lowerName.endsWith('.dotx');
+  if (isDocx) {
+    const { verifyDocx } = await import('./ooxmlSigningService.js');
+    const ooxmlResult = await verifyDocx(pdfBuffer);
+    if (!ooxmlResult.valid && ooxmlResult.errors.some(e => e.includes('No digital signature'))) {
+      return {
+        filename,
+        isValid: false,
+        overallScore: 0,
+        summary: 'No digital signature found in this Word document. The document has not been signed.',
+        signatures: [],
+        signerCount: 0,
+        hasPdfSignatures: false,
+        validatedAt,
+        warnings: ['Document contains no embedded OOXML digital signatures'],
+        errors: ooxmlResult.errors,
+      };
+    }
+    // Map OoxmlVerifyResult → ValidationReport
+    const certExpired = ooxmlResult.certExpired;
+    const sigBase: Omit<SignatureValidationResult, 'scoreBreakdown' | 'score'> = {
+      signerName:       ooxmlResult.signerName || null,
+      signerEmail:      null,
+      signerOrg:        null,
+      issuerName:       ooxmlResult.certIssuer || null,
+      issuerOrg:        null,
+      serialNumber:     ooxmlResult.certSerial || null,
+      validFrom:        ooxmlResult.certNotBefore?.toISOString() ?? null,
+      validTo:          ooxmlResult.certNotAfter?.toISOString() ?? null,
+      sigAlgorithm:     'RSA-SHA256',
+      keySize:          null,
+      fingerprint:      null,
+      ocspStatus:       'unknown',
+      ocspUrl:          null,
+      timestampPresent: !!ooxmlResult.signingTime,
+      timestampTime:    ooxmlResult.signingTime,
+      tsaName:          null,
+      timestampValid:   false,
+      integrityValid:   ooxmlResult.integrityOk,
+      integrityError:   ooxmlResult.integrityOk ? null : (ooxmlResult.errors[0] ?? 'Signature verification failed'),
+      certTrusted:      false,
+      certExpired,
+      certChain:        [],
+    };
+    const { scoreBreakdown, score } = computeSignatureScore(sigBase);
+    const sigResult: SignatureValidationResult = { ...sigBase, scoreBreakdown, score };
+    const isValid = ooxmlResult.integrityOk && !certExpired;
+    const summary = isValid
+      ? `OOXML signature verified. Signed by ${ooxmlResult.signerName || 'Unknown'}. Certificate: ${ooxmlResult.certSubject}.`
+      : `OOXML signature invalid: ${ooxmlResult.errors.join('; ')}`;
+    return {
+      filename,
+      isValid,
+      overallScore: score,
+      summary,
+      signatures: [sigResult],
+      signerCount: 1,
+      hasPdfSignatures: false,
+      validatedAt,
+      warnings: certExpired ? [`Certificate expired on ${ooxmlResult.certNotAfter?.toISOString()}`] : [],
+      errors: ooxmlResult.errors.filter(e => !e.includes('expired')),
+    };
+  }
+  // ── End DOCX branch ────────────────────────────────────────────────────────
+
   const warnings: string[] = [];
   const errors: string[] = [];
 

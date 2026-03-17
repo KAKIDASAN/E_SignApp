@@ -224,18 +224,21 @@ export const appRouter = router({
     upload: protectedProcedure
       .input(z.object({ fileBase64: z.string(), fileName: z.string(), fileSize: z.number() }))
       .mutation(async ({ ctx, input }) => {
-        const fileBuffer = Buffer.from(input.fileBase64, "base64");
+         const fileBuffer = Buffer.from(input.fileBase64, "base64");
         const suffix = Date.now().toString(36);
+        const lowerFn = input.fileName.toLowerCase();
+        const mimeType = lowerFn.endsWith('.docx') || lowerFn.endsWith('.docm') || lowerFn.endsWith('.dotx')
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : 'application/pdf';
         const fileKey = `validation/${ctx.user.id}-${suffix}-${input.fileName}`;
-        const { url } = await storagePut(fileKey, fileBuffer, "application/pdf");
-
+        const { url } = await storagePut(fileKey, fileBuffer, mimeType);
         const docId = await createValidationDocument({
           filename: input.fileName,
           originalName: input.fileName,
           fileUrl: url,
           fileKey,
           fileSize: input.fileSize,
-          mimeType: "application/pdf",
+          mimeType,
           uploadedBy: ctx.user.id,
         });
 

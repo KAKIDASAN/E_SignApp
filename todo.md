@@ -279,3 +279,9 @@
 - [x] Removed bad try/catch fallback in OOXML branch that silently used the raw gcm: string as PEM
 - [x] Verified decryption against live DB: Ahmed Al-Rashidi key decrypts to valid RSA PEM
 - [x] All 55 tests passing
+
+## Bug Fix (Round 27)
+- [x] Root cause: runValidation() in validationOrchestrator.ts always called extractPdfSignatures() on every file; DOCX files were treated as PDFs and returned 'No signatures found'
+- [x] Fix: added DOCX branch at top of runValidation() — detects .docx/.docm/.dotx by filename, calls verifyDocx() from ooxmlSigningService.ts, maps OoxmlVerifyResult to ValidationReport
+- [x] Also fixed signing.upload procedure: was hardcoding mimeType='application/pdf' for all files; now detects DOCX and sets correct mimeType
+- [x] All 55 tests passing
