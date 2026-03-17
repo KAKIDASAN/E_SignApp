@@ -263,3 +263,6 @@
 - [x] Fix routing.test.ts: signAndForward test used wrong input schema (accessKey/action/comment) — corrected to signatureData/certSubject/certSerial
 - [x] Fix routing.test.ts: signDocument test had 5s timeout — increased to 15s to accommodate DB round-trip
 - [x] All 55 tests passing
+
+## Bug Fix (Round 24)
+- [x] Fix signing.signDocument staffMemberId branch: changed `const { db } = await import('./db.js')` to `const { getDb } = await import('./db.js'); const db = await getDb()` — db is not a named export, only getDb() is

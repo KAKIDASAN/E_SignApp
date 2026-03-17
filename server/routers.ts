@@ -1116,9 +1116,10 @@ export const appRouter = router({
         let signerName = ctx.user.name ?? ctx.user.email ?? "Unknown";
         if (input.staffMemberId) {
           // Staff Certificate path — load from staffMembers table
-          const { db } = await import('./db.js');
+          const { getDb } = await import('./db.js');
           const { staffMembers } = await import('../drizzle/schema.js');
           const { eq } = await import('drizzle-orm');
+          const db = await getDb();
           const rows = await db.select().from(staffMembers).where(eq(staffMembers.id, input.staffMemberId)).limit(1);
           const staff = rows[0];
           if (!staff) throw new TRPCError({ code: 'NOT_FOUND', message: 'Staff member not found' });
