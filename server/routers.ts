@@ -1181,13 +1181,8 @@ export const appRouter = router({
           // Build P12 from PEM cert + encrypted private key
           const { decryptPrivateKey } = await import('./keyVaultService.js');
           const { default: forge } = await import('node-forge');
-          // decryptPrivateKey takes a JSON string; if it fails the key is already a PEM
-          let privKeyPem: string;
-          try {
-            privKeyPem = decryptPrivateKey(encryptedPrivateKey);
-          } catch {
-            privKeyPem = encryptedPrivateKey;
-          }
+          // decryptPrivateKey handles both JSON envelope (v=2) and gcm: colon-delimited (seed) formats
+          const privKeyPem = decryptPrivateKey(encryptedPrivateKey);
           const privKey = forge.pki.privateKeyFromPem(privKeyPem);
           const cert = forge.pki.certificateFromPem(certPem);
           const p12Asn1 = forge.pkcs12.toPkcs12Asn1(privKey, [cert], 'ooxml-temp', { algorithm: '3des' });

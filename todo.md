@@ -272,3 +272,10 @@
 - [x] Fix ooxmlSigningService.ts: changed `import * as forge from 'node-forge'` to `import forgeLib from 'node-forge'; const forge = forgeLib`
 - [x] Fix ocspChecker.ts, pkcs7Parser.ts, validationOrchestrator.ts: same namespace import pattern fixed
 - [x] All 55 tests passing
+
+## Bug Fix (Round 26)
+- [x] Root cause: seeded staff members store encryptedPrivateKey in 'gcm:salt:iv:tag:data' colon-delimited format, but decryptPrivateKey() only parsed JSON envelopes
+- [x] Fix: added gcm: prefix detection to decryptPrivateKey() in keyVaultService.ts — now handles both formats
+- [x] Removed bad try/catch fallback in OOXML branch that silently used the raw gcm: string as PEM
+- [x] Verified decryption against live DB: Ahmed Al-Rashidi key decrypts to valid RSA PEM
+- [x] All 55 tests passing

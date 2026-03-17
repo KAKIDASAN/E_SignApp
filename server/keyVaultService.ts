@@ -56,6 +56,18 @@ export function encryptPrivateKey(privateKeyPem: string): string {
  * The returned PEM MUST be treated as a secret and never logged.
  */
 export function decryptPrivateKey(encryptedJson: string): string {
+  // Support legacy seed format: "gcm:salt:iv:tag:data" (colon-delimited)
+  if (typeof encryptedJson === 'string' && encryptedJson.startsWith('gcm:')) {
+    const parts = encryptedJson.split(':');
+    if (parts.length < 5) throw new Error('Invalid gcm: envelope format');
+    const [, salt, iv, tag, ...dataParts] = parts;
+    const data = dataParts.join(':'); // data itself may contain colons
+    const key = deriveKey(VAULT_PASSPHRASE, Buffer.from(salt, 'hex'));
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'hex'));
+    decipher.setAuthTag(Buffer.from(tag, 'hex'));
+    const decrypted = Buffer.concat([decipher.update(Buffer.from(data, 'hex')), decipher.final()]);
+    return decrypted.toString('utf8');
+  }
   const parsed = JSON.parse(encryptedJson);
   const { v = 1, salt, iv, data } = parsed;
   const key = deriveKey(VAULT_PASSPHRASE, Buffer.from(salt, "hex"));
