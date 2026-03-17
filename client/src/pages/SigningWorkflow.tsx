@@ -12,7 +12,7 @@
  *   6. Submit for Approval   — optional blockchain / audit submission
  */
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import { trpc } from "@/lib/trpc";
 import { HelpNode } from "@/components/HelpSystem";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,8 +25,9 @@ import {
   Upload, FileText, Award, Settings, PenTool, CheckCircle2,
   ChevronRight, ChevronLeft, Shield, Lock, Clock, Hash,
   AlertTriangle, Info, Download, Eye, Cpu, Globe, Code,
-  FileCheck, Key, RefreshCw, FileSpreadsheet,
+  FileCheck, Key, RefreshCw, FileSpreadsheet, Users, Building2,
 } from "lucide-react";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import AppLayout from "@/components/AppLayout";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -40,9 +41,13 @@ interface StepState {
   file: File | null;
   fileHash: string;
   // Step 2
+  certMode: "upload" | "test" | "staff";
   certFile: File | null;
   certPassword: string;
   useTestCert: boolean;
+  staffMemberId: number | null;
+  staffDept: string;
+  staffMemberName: string;
   // Step 3
   format: SignatureFormat;
   level: SignatureLevel;
@@ -300,47 +305,73 @@ function Step1({ state, setState }: { state: StepState; setState: (s: Partial<St
 // ─── Step 2: Select Certificate ───────────────────────────────────────────────
 
 function Step2({ state, setState }: { state: StepState; setState: (s: Partial<StepState>) => void }) {
+  // Staff cert data
+  const deptsQuery = trpc.staffPki.departments.useQuery(undefined, { enabled: state.certMode === "staff" });
+  const staffQuery = trpc.staffPki.listByDepartment.useQuery(
+    { department: state.staffDept },
+    { enabled: state.certMode === "staff" && !!state.staffDept }
+  );
+  const certQuery = trpc.staffPki.getStaffCert.useQuery(
+    { staffId: state.staffMemberId! },
+    { enabled: state.certMode === "staff" && !!state.staffMemberId }
+  );
+
+  const depts: string[] = (deptsQuery.data as string[] | undefined) ?? [];
+  const staffList = (staffQuery.data as { id: number; staffName: string; pkiStatus: string }[] | undefined) ?? [];
+  const cert = certQuery.data as {
+    commonName: string; email: string; organization: string; orgUnit: string;
+    country: string; state: string; locality: string;
+    issuerCN: string; issuerOrg: string; serialNumber: string;
+    algorithm: string; validFrom: string; validTo: string;
+    keyUsage: string; extKeyUsage: string; fingerprint: string;
+    pkiStatus: string;
+  } | undefined;
+
+  const isUpload = state.certMode === "upload";
+  const isTest   = state.certMode === "test";
+  const isStaff  = state.certMode === "staff";
+
   return (
     <HelpNode
       id="SIGN-STEP2"
       title="Step 2: Select Signing Certificate"
-      description="Upload your PKCS#12 (.p12/.pfx) certificate bundle, which contains your private key and certificate chain. Alternatively, use a generated test certificate for development and testing purposes. The private key never leaves your browser — all signing is performed client-side."
+      description="Choose a signing certificate: upload your own PKCS#12 bundle, use a server-generated test certificate, or select a provisioned staff certificate from the PKI directory."
       category="certificate"
-      standard="RFC 7292 (PKCS#12) · X.509 ITU-T"
+      standard="RFC 7292 (PKCS#12) · X.509 ITU-T · ETSI EN 319 412"
     >
       <div className="space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {/* Use real cert */}
+        {/* ── Three option cards ─────────────────────────────────────── */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+
+          {/* Card 1 — Upload PKCS#12 */}
           <div
-            className={`border-2 rounded-xl p-5 cursor-pointer transition-all ${!state.useTestCert ? "border-blue-500 bg-blue-950/20" : "border-slate-700 hover:border-slate-600 bg-slate-900/50"}`}
-            onClick={() => setState({ useTestCert: false })}
+            className={`border-2 rounded-xl p-4 cursor-pointer transition-all ${
+              isUpload ? "border-blue-500 bg-blue-950/20" : "border-slate-700 hover:border-slate-600 bg-slate-900/50"
+            }`}
+            onClick={() => setState({ certMode: "upload", useTestCert: false, staffMemberId: null })}
           >
-            <div className="flex items-center gap-3 mb-3">
-              <Key className="w-6 h-6 text-blue-400" />
+            <div className="flex items-center gap-3 mb-2">
+              <Key className="w-5 h-5 text-blue-400" />
               <div>
-                <p className="text-sm font-semibold text-slate-200">Upload PKCS#12 Certificate</p>
+                <p className="text-sm font-semibold text-slate-200">Upload PKCS#12</p>
                 <p className="text-xs text-slate-500">Production / real signing</p>
               </div>
             </div>
-            {!state.useTestCert && (
-              <div className="space-y-3 mt-4">
+            {isUpload && (
+              <div className="space-y-2 mt-3">
                 <div>
                   <Label className="text-xs text-slate-400">Certificate file (.p12 / .pfx)</Label>
                   <Input
-                    type="file"
-                    accept=".p12,.pfx,.pem"
+                    type="file" accept=".p12,.pfx,.pem"
                     className="mt-1 bg-slate-800 border-slate-700 text-slate-300 text-xs"
                     onChange={(e) => setState({ certFile: e.target.files?.[0] ?? null })}
                   />
-                  {state.certFile && (
-                    <p className="text-xs text-green-400 mt-1">✓ {state.certFile.name}</p>
-                  )}
+                  {state.certFile && <p className="text-xs text-green-400 mt-1">✓ {state.certFile.name}</p>}
                 </div>
                 <div>
                   <Label className="text-xs text-slate-400">Certificate password</Label>
                   <Input
-                    type="password"
-                    placeholder="Enter PKCS#12 password"
+                    type="password" placeholder="Enter PKCS#12 password"
                     className="mt-1 bg-slate-800 border-slate-700 text-slate-300"
                     value={state.certPassword}
                     onChange={(e) => setState({ certPassword: e.target.value })}
@@ -350,13 +381,15 @@ function Step2({ state, setState }: { state: StepState; setState: (s: Partial<St
             )}
           </div>
 
-          {/* Use test cert */}
+          {/* Card 2 — Generate Test Certificate */}
           <div
-            className={`border-2 rounded-xl p-5 cursor-pointer transition-all ${state.useTestCert ? "border-yellow-500 bg-yellow-950/20" : "border-slate-700 hover:border-slate-600 bg-slate-900/50"}`}
-            onClick={() => setState({ useTestCert: true })}
+            className={`border-2 rounded-xl p-4 cursor-pointer transition-all ${
+              isTest ? "border-yellow-500 bg-yellow-950/20" : "border-slate-700 hover:border-slate-600 bg-slate-900/50"
+            }`}
+            onClick={() => setState({ certMode: "test", useTestCert: true, staffMemberId: null })}
           >
-            <div className="flex items-center gap-3 mb-3">
-              <RefreshCw className="w-6 h-6 text-yellow-400" />
+            <div className="flex items-center gap-3 mb-2">
+              <RefreshCw className="w-5 h-5 text-yellow-400" />
               <div>
                 <p className="text-sm font-semibold text-slate-200">Generate Test Certificate</p>
                 <p className="text-xs text-slate-500">Development / demo only</p>
@@ -365,14 +398,134 @@ function Step2({ state, setState }: { state: StepState; setState: (s: Partial<St
             <p className="text-xs text-slate-400 leading-relaxed">
               The server generates a self-signed RSA-2048 certificate for testing. The resulting signature is cryptographically valid but will show as "untrusted" since the CA is not in any public trust store.
             </p>
-            {state.useTestCert && (
-              <div className="mt-3 flex items-center gap-1.5 text-xs text-yellow-400">
+            {isTest && (
+              <div className="mt-2 flex items-center gap-1.5 text-xs text-yellow-400">
                 <AlertTriangle className="w-3.5 h-3.5" />
                 For testing only — not for production use
               </div>
             )}
           </div>
+
+          {/* Card 3 — Staff Certificate */}
+          <div
+            className={`border-2 rounded-xl p-4 cursor-pointer transition-all ${
+              isStaff ? "border-emerald-500 bg-emerald-950/20" : "border-slate-700 hover:border-slate-600 bg-slate-900/50"
+            }`}
+            onClick={() => setState({ certMode: "staff", useTestCert: false })}
+          >
+            <div className="flex items-center gap-3 mb-2">
+              <Users className="w-5 h-5 text-emerald-400" />
+              <div>
+                <p className="text-sm font-semibold text-slate-200">Staff Certificate</p>
+                <p className="text-xs text-slate-500">PKI directory / provisioned</p>
+              </div>
+            </div>
+            {isStaff && (
+              <div className="space-y-3 mt-3" onClick={(e) => e.stopPropagation()}>
+                {/* Step 1 — Department */}
+                <div>
+                  <Label className="text-xs text-slate-400 flex items-center gap-1 mb-1">
+                    <Building2 className="w-3 h-3" /> STEP 1 — DEPARTMENT
+                  </Label>
+                  <Select
+                    value={state.staffDept}
+                    onValueChange={(v) => setState({ staffDept: v, staffMemberId: null, staffMemberName: "" })}
+                  >
+                    <SelectTrigger className="bg-slate-800 border-slate-700 text-slate-200 text-xs h-8">
+                      <SelectValue placeholder="Select department…" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-slate-800 border-slate-700">
+                      {depts.map((d: string) => (
+                        <SelectItem key={d} value={d} className="text-slate-200 text-xs">{d}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {/* Step 2 — Staff Member */}
+                {state.staffDept && (
+                  <div>
+                    <Label className="text-xs text-slate-400 flex items-center gap-1 mb-1">
+                      <Users className="w-3 h-3" /> STEP 2 — STAFF MEMBER
+                    </Label>
+                    <Select
+                      value={state.staffMemberId?.toString() ?? ""}
+                      onValueChange={(v) => {
+                        const m = staffList.find((s: { id: number }) => s.id.toString() === v);
+                        setState({ staffMemberId: Number(v), staffMemberName: m?.staffName ?? "" });
+                      }}
+                    >
+                      <SelectTrigger className="bg-slate-800 border-slate-700 text-slate-200 text-xs h-8">
+                        <SelectValue placeholder="Select staff member…" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-slate-800 border-slate-700">
+                        {staffList.map((s: { id: number; staffName: string; pkiStatus: string }) => (
+                          <SelectItem key={s.id} value={s.id.toString()} className="text-slate-200 text-xs">
+                            {s.staffName}
+                            {s.pkiStatus === "active" && <span className="ml-2 text-emerald-400 text-[10px]">● Active</span>}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
+
+        {/* ── Certificate Details Panel (Staff mode only) ────────────── */}
+        {isStaff && cert && (
+          <div className="border border-emerald-700/40 rounded-xl bg-slate-900/60 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-slate-200 flex items-center gap-2">
+                <Award className="w-4 h-4 text-emerald-400" /> Certificate Details
+              </p>
+              <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+                cert.pkiStatus === "active" ? "bg-emerald-900/60 text-emerald-300 border border-emerald-700" :
+                cert.pkiStatus === "expired" ? "bg-red-900/60 text-red-300 border border-red-700" :
+                "bg-yellow-900/60 text-yellow-300 border border-yellow-700"
+              }`}>
+                {cert.pkiStatus?.charAt(0).toUpperCase() + cert.pkiStatus?.slice(1)}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-1.5 text-xs">
+              {[
+                ["Common Name (CN)", cert.commonName],
+                ["Email (E)", cert.email],
+                ["Organisation (O)", cert.organization],
+                ["Org Unit (OU)", cert.orgUnit],
+                ["Country (C)", cert.country],
+                ["State (ST)", cert.state],
+                ["Location (L)", cert.locality],
+                ["Issuer (CA)", cert.issuerCN],
+                ["Issuer Org", cert.issuerOrg],
+                ["Serial Number", cert.serialNumber],
+                ["Algorithm", cert.algorithm],
+                ["Valid From", cert.validFrom ? new Date(cert.validFrom).toLocaleDateString() : "—"],
+                ["Valid Until", cert.validTo ? new Date(cert.validTo).toLocaleDateString() : "—"],
+                ["Key Usage", cert.keyUsage],
+                ["Ext Key Usage", cert.extKeyUsage],
+              ].map(([label, value]) => (
+                <div key={label} className="flex gap-1">
+                  <span className="text-slate-500 shrink-0 w-32">{label}</span>
+                  <span className="text-slate-300 font-medium truncate">{value || "—"}</span>
+                </div>
+              ))}
+            </div>
+            {cert.fingerprint && (
+              <div className="pt-2 border-t border-slate-700">
+                <p className="text-xs text-slate-500 mb-0.5">SHA-256 Fingerprint</p>
+                <p className="text-[10px] font-mono text-emerald-400 break-all">{cert.fingerprint}</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {isStaff && state.staffMemberId && !cert && certQuery.isLoading && (
+          <div className="text-xs text-slate-400 flex items-center gap-2 py-2">
+            <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Loading certificate details…
+          </div>
+        )}
 
         <div className="bg-slate-800/50 border border-slate-700 rounded-lg p-3 flex gap-2 text-xs text-slate-400">
           <Lock className="w-4 h-4 shrink-0 mt-0.5 text-blue-400" />
@@ -705,7 +858,8 @@ function Step6({ state, setState }: { state: StepState; setState: (s: Partial<St
 
 const DEFAULT_STATE: StepState = {
   file: null, fileHash: "",
-  certFile: null, certPassword: "", useTestCert: true,
+  certMode: "test", certFile: null, certPassword: "", useTestCert: true,
+  staffMemberId: null, staffDept: "", staffMemberName: "",
   format: "PAdES", level: "B-T",
   reason: "", location: "", contact: "", policyOid: "", algorithm: "SHA-256",
   signedFileUrl: "", signedFileName: "", signatureId: "",
@@ -760,9 +914,10 @@ export default function SigningWorkflow() {
       format: state.format,
       level: state.level,
       algorithm: state.algorithm,
-      useTestCert: state.useTestCert,
+      useTestCert: state.certMode === "test",
       certBase64: certBase64 || undefined,
       certPassword: state.certPassword || undefined,
+      staffMemberId: state.certMode === "staff" ? (state.staffMemberId ?? undefined) : undefined,
       reason: state.reason || undefined,
       location: state.location || undefined,
       contact: state.contact || undefined,
@@ -772,7 +927,12 @@ export default function SigningWorkflow() {
 
   const canProceed = () => {
     if (step === 1) return !!state.file;
-    if (step === 2) return state.useTestCert || (!!state.certFile);
+    if (step === 2) {
+      if (state.certMode === "test") return true;
+      if (state.certMode === "upload") return !!state.certFile;
+      if (state.certMode === "staff") return !!state.staffMemberId;
+      return false;
+    }
     if (step === 3) return !!state.format;
     if (step === 4) return true;
     if (step === 5) return !!state.signedFileUrl;

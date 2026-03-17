@@ -233,3 +233,9 @@
 - [x] Full X.509 Certificate Details panel (CN, Email, O, OU, C, ST, L, Issuer CA, Issuer Org, Serial Number, Algorithm, Valid From/Until, Key Usage, Ext Key Usage, SHA-256 Fingerprint, Commitment Type, Purpose)
 - [x] Active/Expired/Revoked/Pending status badge on certificate panel
 - [x] Signature Options panel: Commitment Type dropdown, Reason, Location, RFC 3161 toggle
+
+## Staff Certificate Card in Signing Workflow Step 2 (Round 20)
+- [ ] Add third "Staff Certificate" card to Step 2 of SigningWorkflow.tsx alongside Upload PKCS#12 and Generate Test Certificate
+- [ ] Card includes Department dropdown and Staff Member dropdown (filtered by department)
+- [ ] On staff member selection, show certificate summary (name, serial, expiry, status badge)
+- [ ] Wire selected staff certificate to signing.signDocument mutation via staffMemberId
