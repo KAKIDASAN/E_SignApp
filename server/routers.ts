@@ -2644,15 +2644,105 @@ export const appRouter = router({
         return { id: doc.id, originalName: doc.filename ?? doc.originalName, mimeType: doc.mimeType, fileUrl: doc.fileUrl, status: 'pending', userId: doc.uploadedBy, createdAt: doc.createdAt, updatedAt: doc.createdAt };
       }),
     upload: protectedProcedure
-      .input(z.object({ filename: z.string(), mimeType: z.string(), fileUrl: z.string() }))
+      .input(z.object({
+        filename: z.string(),
+        mimeType: z.string(),
+        fileSize: z.number().optional(),
+        fileBase64: z.string().optional(),
+        fileUrl: z.string().optional(),
+      }))
       .mutation(async ({ ctx, input }) => {
-        const id = await createValidationDocument({ filename: input.filename, mimeType: input.mimeType, fileUrl: input.fileUrl, fileKey: '', uploadedBy: ctx.user.id });
+        // If fileBase64 is provided, run the full validation pipeline (same as validation.upload)
+        if (input.fileBase64) {
+          const fileBuffer = Buffer.from(input.fileBase64, 'base64');
+          const suffix = Date.now().toString(36);
+          const lowerFn = input.filename.toLowerCase();
+          const detectedMime = lowerFn.endsWith('.docx') || lowerFn.endsWith('.docm') || lowerFn.endsWith('.dotx')
+            ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            : (input.mimeType || 'application/pdf');
+          const fileKey = `validation/${ctx.user.id}-${suffix}-${input.filename}`;
+          const { url } = await storagePut(fileKey, fileBuffer, detectedMime);
+          const docId = await createValidationDocument({
+            filename: input.filename,
+            originalName: input.filename,
+            fileUrl: url,
+            fileKey,
+            fileSize: input.fileSize ?? fileBuffer.length,
+            mimeType: detectedMime,
+            uploadedBy: ctx.user.id,
+          });
+          await logAction(ctx.user.id, ctx.user.email ?? null, 'DOCUMENT_UPLOAD', docId, `Uploaded for validation: ${input.filename}`);
+          try {
+            const report = await runValidation(fileBuffer, input.filename);
+            const validationId = await createValidationResult({
+              documentId: docId,
+              overallScore: report.overallScore,
+              isValid: report.isValid,
+              signerCount: report.signatures.length,
+              integrityValid: report.signatures.some((s) => s.integrityValid),
+              certTrusted: report.signatures.some((s) => s.certTrusted),
+              timestampPresent: report.signatures.some((s) => s.timestampPresent),
+              ocspStatus: report.signatures[0]?.ocspStatus ?? 'unknown',
+              summary: report.summary,
+              rawReport: report as unknown as Record<string, unknown>,
+              validatedBy: ctx.user.id,
+            });
+            for (let i = 0; i < report.signatures.length; i++) {
+              const sig = report.signatures[i];
+              await createSignatureRecord({
+                validationId,
+                signerName: sig.signerName ?? null,
+                signerEmail: sig.signerEmail ?? null,
+                signerOrg: sig.signerOrg ?? null,
+                issuerName: sig.issuerName ?? null,
+                issuerOrg: sig.issuerOrg ?? null,
+                serialNumber: sig.serialNumber ?? null,
+                validFrom: sig.validFrom ? new Date(sig.validFrom) : null,
+                validTo: sig.validTo ? new Date(sig.validTo) : null,
+                sigAlgorithm: sig.sigAlgorithm ?? null,
+                keySize: sig.keySize ?? null,
+                ocspStatus: sig.ocspStatus ?? 'unknown',
+                ocspUrl: sig.ocspUrl ?? null,
+                ocspCheckedAt: sig.ocspStatus !== 'unknown' ? new Date() : null,
+                timestampPresent: sig.timestampPresent ?? false,
+                timestampTime: sig.timestampTime ? new Date(sig.timestampTime) : null,
+                tsaName: sig.tsaName ?? null,
+                timestampValid: sig.timestampValid ?? false,
+                integrityValid: sig.integrityValid ?? false,
+                certTrusted: sig.certTrusted ?? false,
+                certChain: sig.certChain as unknown as Record<string, unknown>[],
+                fingerprint: sig.fingerprint ?? null,
+                signatureIndex: i,
+              });
+            }
+            await logAction(ctx.user.id, ctx.user.email ?? null, 'DOCUMENT_VALIDATE', docId, `Validation complete. Score: ${report.overallScore}/100`, report.isValid ? 'success' : 'warning');
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : String(err);
+            await logAction(ctx.user.id, ctx.user.email ?? null, 'DOCUMENT_VALIDATE', docId, `Validation error: ${msg}`, 'failure');
+          }
+          return { id: docId };
+        }
+        // Fallback: fileUrl provided directly (legacy path)
+        const id = await createValidationDocument({ filename: input.filename, mimeType: input.mimeType, fileUrl: input.fileUrl ?? '', fileKey: '', uploadedBy: ctx.user.id });
         return { id };
       }),
     validate: protectedProcedure
       .input(z.object({ id: z.number() }))
       .mutation(async ({ ctx, input }) => {
-        return { success: true, message: 'Validation queued' };
+        // Re-validate an existing document by fetching from S3 and running the pipeline
+        const doc = await getValidationDocumentById(input.id);
+        if (!doc) throw new TRPCError({ code: 'NOT_FOUND' });
+        if (ctx.user.role !== 'admin' && doc.uploadedBy !== ctx.user.id) throw new TRPCError({ code: 'FORBIDDEN' });
+        try {
+          const resp = await fetch(doc.fileUrl);
+          if (!resp.ok) throw new Error(`Failed to fetch document: ${resp.status}`);
+          const fileBuffer = Buffer.from(await resp.arrayBuffer());
+          const report = await runValidation(fileBuffer, doc.filename ?? doc.originalName ?? 'document');
+          return { success: true, message: report.summary, isValid: report.isValid, overallScore: report.overallScore };
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          return { success: false, message: msg, isValid: false, overallScore: 0 };
+        }
       }),
     delete: protectedProcedure
       .input(z.object({ id: z.number() }))

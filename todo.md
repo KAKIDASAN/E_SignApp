@@ -285,3 +285,9 @@
 - [x] Fix: added DOCX branch at top of runValidation() — detects .docx/.docm/.dotx by filename, calls verifyDocx() from ooxmlSigningService.ts, maps OoxmlVerifyResult to ValidationReport
 - [x] Also fixed signing.upload procedure: was hardcoding mimeType='application/pdf' for all files; now detects DOCX and sets correct mimeType
 - [x] All 55 tests passing
+
+## Bug Fix (Round 28)
+- [x] Root cause: documents.upload stub only accepted fileUrl; ValidationWorkflow sends fileBase64+filename+mimeType+fileSize
+- [x] Fix: updated documents.upload to accept fileBase64 (optional) and run the full validation pipeline (upload to S3, runValidation, createValidationResult, createSignatureRecords); legacy fileUrl path preserved
+- [x] documents.validate stub now fetches file from S3 and re-runs runValidation
+- [x] All 55 tests passing
