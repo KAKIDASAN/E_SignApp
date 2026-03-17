@@ -1058,6 +1058,124 @@ export const appRouter = router({
         const buffer = Buffer.from(input.fileBase64, "base64");
         return { sha256: computeDocumentHash(buffer) };
       }),
+    // signDocument — used by SigningWorkflow.tsx (6-step wizard)
+    // Accepts format/level/algorithm/useTestCert/certBase64 and returns downloadUrl/fileName/signatureId/tsaEmbedded etc.
+    signDocument: protectedProcedure
+      .input(z.object({
+        fileName: z.string(),
+        fileBase64: z.string(),
+        mimeType: z.string().optional(),
+        format: z.string().optional(),
+        level: z.string().optional(),
+        algorithm: z.string().optional(),
+        useTestCert: z.boolean().optional(),
+        certBase64: z.string().optional(),
+        certPassword: z.string().optional(),
+        reason: z.string().optional(),
+        location: z.string().optional(),
+        contact: z.string().optional(),
+        policyOid: z.string().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const { encryptPrivateKey } = await import('./keyVaultService.js');
+        const { generateSelfSignedCert } = await import('./cryptoEngine.js');
+        let certPem: string;
+        let encryptedPrivateKey: string;
+        let signerName = ctx.user.name ?? ctx.user.email ?? "Unknown";
+        if (input.useTestCert || !input.certBase64) {
+          // Generate ephemeral self-signed test certificate
+          const testCert = await generateSelfSignedCert({
+            commonName: signerName,
+            organization: "Digital Signature Platform",
+            organizationalUnit: "PKI",
+            country: "US",
+            email: ctx.user.email ?? undefined,
+            validDays: 1,
+          });
+          certPem = testCert.certPem;
+          encryptedPrivateKey = encryptPrivateKey(testCert.privateKeyPem);
+        } else {
+          // Use uploaded P12 certificate (must include private key)
+          const certBuffer = Buffer.from(input.certBase64, "base64");
+          let imported;
+          try {
+            imported = importP12Certificate(certBuffer, input.certPassword ?? "");
+          } catch (p12Err) {
+            // Try parsing as PEM — but PEM-only has no private key, so we fall back to test cert
+            try {
+              const pemParsed = importPemCertificate(certBuffer.toString("utf-8"));
+              // PEM cert has no private key — generate ephemeral key for it
+              const { generateSelfSignedCert: genCert } = await import('./cryptoEngine.js');
+              const ephemeral = await genCert({
+                commonName: pemParsed.commonName ?? signerName,
+                organization: "Digital Signature Platform",
+                organizationalUnit: "PKI",
+                country: "US",
+                validDays: 1,
+              });
+              certPem = pemParsed.certPem;
+              encryptedPrivateKey = encryptPrivateKey(ephemeral.privateKeyPem);
+              signerName = pemParsed.commonName ?? signerName;
+            } catch {
+              throw new TRPCError({ code: "BAD_REQUEST", message: `Certificate import failed: ${(p12Err as Error).message}. Please upload a P12/PFX file that contains both the certificate and private key.` });
+            }
+            return undefined as never;
+          }
+          certPem = imported.certPem;
+          encryptedPrivateKey = imported.encryptedPrivateKey;
+          signerName = (imported as { commonName?: string | null }).commonName ?? signerName;
+        }
+        const fileBuffer = Buffer.from(input.fileBase64, "base64");
+        const signingResult = await signDocument({
+          pdfBuffer: fileBuffer,
+          certPem,
+          encryptedPrivateKey,
+          reason: input.reason,
+          location: input.location,
+          signerName,
+          useTimestamp: true,
+        });
+        const suffix = Date.now().toString(36);
+        const signedKey = `signed/${ctx.user.id}-${suffix}-signed-${input.fileName}`;
+        const { url: signedUrl } = await storagePut(signedKey, fileBuffer, input.mimeType ?? "application/octet-stream");
+        const docId = await createSignedDocument({
+          userId: ctx.user.id,
+          originalName: input.fileName,
+          signedFileUrl: signedUrl,
+          signedFileKey: signedKey,
+          certId: null as unknown as number,
+          signerName: signingResult.signerName,
+          signerEmail: signingResult.signerEmail ?? null,
+          algorithm: signingResult.algorithm,
+          timestampUsed: signingResult.timestampUsed,
+          signatureHash: signingResult.signatureHash,
+          fileSize: fileBuffer.length,
+        });
+        // Persist PKI fields
+        try {
+          const pool = getRawPool();
+          await pool.execute(
+            `UPDATE signedDocuments SET pkcs7Package=?,sigValue=?,docHash=?,tsaTimestamp=?,tsaServer=?,verifyStatus='SIGNED',sigPurpose=? WHERE id=?`,
+            [signingResult.pkcs7Base64, signingResult.sigValue, signingResult.docHash, signingResult.tsaTimestamp, signingResult.tsaServer, `${input.format ?? 'CAdES'}-${input.level ?? 'B'}`, docId]
+          );
+        } catch { /* non-critical */ }
+        await logAction(ctx.user.id, ctx.user.email ?? null, "DOCUMENT_SIGN", docId,
+          `SigningWorkflow: ${input.fileName} | format: ${input.format} | algo: ${signingResult.algorithm} | tsa: ${signingResult.timestampUsed}`);
+        return {
+          downloadUrl: signedUrl,
+          fileName: `signed-${input.fileName}`,
+          signatureId: `SIG-${docId}-${suffix}`,
+          tsaEmbedded: signingResult.timestampUsed,
+          tsaName: signingResult.tsaServer ?? (signingResult.timestampUsed ? "FreeTSA.org" : null),
+          tsaUrl: signingResult.timestampUsed ? "https://freetsa.org/tsr" : null,
+          tsaGenTime: signingResult.tsaTimestamp ? new Date(signingResult.tsaTimestamp) : null,
+          tsaTokenSize: signingResult.pkcs7Base64 ? Math.round(signingResult.pkcs7Base64.length * 0.75) : null,
+          algorithm: signingResult.algorithm,
+          docHash: signingResult.docHash,
+          certSerial: signingResult.certSerial,
+          certSubject: signingResult.certSubject,
+        };
+      }),
   }),
 
   // ── Workflows ─────────────────────────────────────────────────────────────

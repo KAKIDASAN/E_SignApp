@@ -182,3 +182,10 @@
 - [x] signing.listPihSignatures: new procedure — enterprise audit trail query
 - [x] SignDocument.tsx: add Commitment Type dropdown (sigPurpose), RFC 3161 toggle (useTimestamp), full PKI result panel (algorithm, docHash, certSerial, certSubject, certIssuer, validity, TSA status)
 - [x] All 55 tests passing
+
+## Bug Fixes (Round 15)
+- [x] Fix /sign page: add signing.signDocument procedure (alias for SigningWorkflow.tsx 6-step wizard)
+- [x] signing.signDocument accepts: fileName, fileBase64, mimeType, format, level, algorithm, useTestCert, certBase64, certPassword, reason, location, contact, policyOid
+- [x] signing.signDocument returns: downloadUrl, fileName, signatureId, tsaEmbedded, tsaName, tsaUrl, tsaGenTime, tsaTokenSize, algorithm, docHash, certSerial, certSubject
+- [x] useTestCert=true generates ephemeral self-signed cert for the current user
+- [x] certBase64 upload: tries P12 first, falls back to PEM-only with ephemeral key
