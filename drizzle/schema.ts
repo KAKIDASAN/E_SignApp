@@ -387,6 +387,7 @@ export const staffMembers = mysqlTable("staffMembers", {
   p12Password: varchar("p12Password", { length: 128 }),
   publicKeyPem: text("publicKeyPem"),
   certificatePem: text("certificatePem"),
+  encryptedPrivateKey: text("encryptedPrivateKey"),
   provisionedAt: timestamp("provisionedAt"),
   // Additional signing information (for Word/PDF signature appearance)
   signerRoleTitle: varchar("signerRoleTitle", { length: 256 }),

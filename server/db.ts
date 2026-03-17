@@ -1384,6 +1384,7 @@ export async function updateStaffMemberPki(staffId: string, data: {
   p12Password?: string;
   publicKeyPem?: string;
   certificatePem?: string;
+  encryptedPrivateKey?: string;
   provisionedAt?: Date;
 }): Promise<void> {
   const conn = await getRawPool();
@@ -1397,6 +1398,7 @@ export async function updateStaffMemberPki(staffId: string, data: {
     if (data.p12Password !== undefined) { fields.push("p12Password = ?"); values.push(data.p12Password); }
     if (data.publicKeyPem !== undefined) { fields.push("publicKeyPem = ?"); values.push(data.publicKeyPem); }
     if (data.certificatePem !== undefined) { fields.push("certificatePem = ?"); values.push(data.certificatePem); }
+    if (data.encryptedPrivateKey !== undefined) { fields.push("encryptedPrivateKey = ?"); values.push(data.encryptedPrivateKey); }
     if (data.provisionedAt !== undefined) { fields.push("provisionedAt = ?"); values.push(data.provisionedAt); }
     values.push(staffId);
     await conn.execute(`UPDATE staffMembers SET ${fields.join(", ")} WHERE staffId = ?`, values);

@@ -209,3 +209,27 @@
 - [x] signing.verifyDocx tRPC procedure: verify OOXML signature in uploaded .docx
 - [x] Python implementation: ooxml_signer.py (standalone, uses cryptography + lxml)
 - [x] Comprehensive guide: OOXML_DIGITAL_SIGNATURE_GUIDE.md
+
+## Staff Certificate Tab on Sign Page (Round 19)
+- [ ] Add staffPki.getStaffCert procedure: returns full X.509 details for a staff member (CN, email, O, OU, C, ST, L, issuer, serial, algorithm, validFrom, validUntil, keyUsage, extKeyUsage, fingerprint, commitmentType, purpose)
+- [ ] Add staffPki.listByDepartment procedure: returns staff members grouped by department with their PKI status
+- [ ] Redesign /sign page "Select Signing Key" section: Staff Certificate tab + Key Vault tab
+- [ ] Staff Certificate tab: Step 1 — Department dropdown (from staffPki.departments), Step 2 — Staff Member dropdown (filtered by dept)
+- [ ] Certificate Details panel: show all X.509 fields matching reference screenshot (CN, Email, O, OU, C, ST, L, Issuer CA, Issuer Org, Serial, Algorithm, Valid From, Valid Until, Key Usage, Ext Key Usage, SHA-256 Fingerprint, Commitment Type, Purpose)
+- [ ] Active/Expired/Pending badge on certificate details panel
+- [ ] Auto-pre-fill: when logged-in user has a staff certificate, auto-select their dept and name
+- [ ] Wire selected staff certificate to the sign mutation (pass staffMemberId to signing.sign)
+
+## Staff Certificate Tab on Sign Document Page (Round 19)
+- [x] Add staffMembers.encryptedPrivateKey column to schema and database
+- [x] Update updateStaffMemberPki() in db.ts to accept and store encryptedPrivateKey
+- [x] Update staffPki.provision to encrypt and store private key with AES-256-GCM
+- [x] Add staffPki.getStaffCert procedure: returns full X.509 parsed details (CN, email, O, OU, C, ST, L, issuer, serial, validity, keyUsage, extKeyUsage, algorithm, SHA-256 fingerprint)
+- [x] Add staffPki.listByDepartment procedure: returns provisioned staff filtered by department
+- [x] Update signing.sign to accept staffMemberId (Staff Certificate tab) OR certId (Key Vault tab)
+- [x] Rewrite SignDocument.tsx with Staff Certificate / Key Vault tabs
+- [x] Department dropdown (Step 1) with auto-populated list from staffPki.departments
+- [x] Staff Member dropdown (Step 2) filtered by selected department
+- [x] Full X.509 Certificate Details panel (CN, Email, O, OU, C, ST, L, Issuer CA, Issuer Org, Serial Number, Algorithm, Valid From/Until, Key Usage, Ext Key Usage, SHA-256 Fingerprint, Commitment Type, Purpose)
+- [x] Active/Expired/Revoked/Pending status badge on certificate panel
+- [x] Signature Options panel: Commitment Type dropdown, Reason, Location, RFC 3161 toggle

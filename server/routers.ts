@@ -864,7 +864,8 @@ export const appRouter = router({
         fileBase64: z.string(),
         fileName: z.string(),
         fileSize: z.number(),
-        certId: z.number(),
+        certId: z.number().optional(),
+        staffMemberId: z.number().optional(),
         reason: z.string().optional(),
         location: z.string().optional(),
         sigPurpose: z.string().optional(),
@@ -872,19 +873,48 @@ export const appRouter = router({
         tsaUrl: z.string().optional(),
       }))
       .mutation(async ({ ctx, input }) => {
-        const cert = await getPkiCertificateById(input.certId);
-        if (!cert || cert.userId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND", message: "Certificate not found" });
-        if (!cert.certPem) throw new TRPCError({ code: "BAD_REQUEST", message: "Certificate has no PEM data" });
-        const encryptedPrivateKey = (cert as Record<string, unknown>).encryptedPrivateKey as string | null;
-        if (!encryptedPrivateKey) throw new TRPCError({ code: "BAD_REQUEST", message: "No private key associated with this certificate" });
+        let certPem: string;
+        let encryptedPrivateKey: string;
+        let signerName: string | undefined;
+        let resolvedCertId: number | undefined;
+
+        if (input.staffMemberId) {
+          // Staff Certificate path
+          const { db } = await import('./db.js');
+          const { staffMembers } = await import('../drizzle/schema.js');
+          const { eq } = await import('drizzle-orm');
+          const rows = await db.select().from(staffMembers).where(eq(staffMembers.id, input.staffMemberId)).limit(1);
+          const staff = rows[0];
+          if (!staff) throw new TRPCError({ code: 'NOT_FOUND', message: 'Staff member not found' });
+          if (staff.pkiStatus !== 'provisioned') throw new TRPCError({ code: 'BAD_REQUEST', message: 'Staff member certificate not provisioned' });
+          if (!staff.certificatePem) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Staff member has no certificate PEM' });
+          if (!staff.encryptedPrivateKey) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Staff member private key not stored. Re-provision the certificate to enable signing.' });
+          certPem = staff.certificatePem;
+          encryptedPrivateKey = staff.encryptedPrivateKey;
+          signerName = staff.fullName;
+        } else if (input.certId) {
+          // Key Vault path
+          const cert = await getPkiCertificateById(input.certId);
+          if (!cert || cert.userId !== ctx.user.id) throw new TRPCError({ code: "NOT_FOUND", message: "Certificate not found" });
+          if (!cert.certPem) throw new TRPCError({ code: "BAD_REQUEST", message: "Certificate has no PEM data" });
+          const epk = (cert as Record<string, unknown>).encryptedPrivateKey as string | null;
+          if (!epk) throw new TRPCError({ code: "BAD_REQUEST", message: "No private key associated with this certificate" });
+          certPem = cert.certPem;
+          encryptedPrivateKey = epk;
+          signerName = cert.commonName ?? undefined;
+          resolvedCertId = input.certId;
+        } else {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'Either certId or staffMemberId must be provided' });
+        }
+
         const fileBuffer = Buffer.from(input.fileBase64, "base64");
         const signingResult = await signDocument({
           pdfBuffer: fileBuffer,
-          certPem: cert.certPem,
+          certPem,
           encryptedPrivateKey,
           reason: input.reason,
           location: input.location,
-          signerName: cert.commonName ?? undefined,
+          signerName,
           sigPurpose: input.sigPurpose,
           useTimestamp: input.useTimestamp,
           tsaUrl: input.tsaUrl,
@@ -897,7 +927,7 @@ export const appRouter = router({
           originalName: input.fileName,
           signedFileUrl: signedUrl,
           signedFileKey: signedKey,
-          certId: input.certId,
+          certId: resolvedCertId ?? 0,
           signerName: signingResult.signerName,
           signerEmail: signingResult.signerEmail ?? null,
           algorithm: signingResult.algorithm,
@@ -2130,6 +2160,8 @@ export const appRouter = router({
         });
         const p12Password = crypto.randomBytes(8).toString('hex');
         createP12(certResult.certPem, certResult.privateKeyPem, p12Password);
+        const { encryptPrivateKey } = await import('./keyVaultService.js');
+        const encryptedPrivateKey = encryptPrivateKey(certResult.privateKeyPem);
         const certInfo = certResult.certInfo;
         await updateStaffMemberPki(input.staffId, {
           pkiStatus: 'provisioned',
@@ -2139,6 +2171,7 @@ export const appRouter = router({
           certNotAfter: certInfo.notAfter.toISOString().split('T')[0],
           p12Password,
           certificatePem: certResult.certPem,
+          encryptedPrivateKey,
           provisionedAt: new Date(),
         });
         await logAction(ctx.user.id, ctx.user.email ?? null, 'STAFF_PKI_PROVISION', undefined, `Provisioned certificate for ${member.full_name}`);
@@ -2262,6 +2295,121 @@ export const appRouter = router({
         const id = await createStaffPkiEntry(input);
         await logAction(ctx.user.id, ctx.user.email ?? null, 'STAFF_PKI_ASSIGN', undefined, `Assigned PKI to staff: ${input.staffName}`);
         return { id };
+      }),
+
+    // Return full X.509 certificate details for a specific staff member
+    getStaffCert: protectedProcedure
+      .input(z.object({ staffId: z.number() }))
+      .query(async ({ input }) => {
+        const db = getDb();
+        const { staffMembers } = await import('../drizzle/schema.js');
+        const { eq } = await import('drizzle-orm');
+        const rows = await db.select().from(staffMembers).where(eq(staffMembers.id, input.staffId)).limit(1);
+        if (!rows.length) throw new TRPCError({ code: 'NOT_FOUND', message: 'Staff member not found' });
+        const s = rows[0];
+        // Parse certificate PEM to extract X.509 fields
+        let certDetails: Record<string, string | null> = {};
+        if (s.certificatePem) {
+          try {
+            const forge = await import('node-forge');
+            const cert = forge.pki.certificateFromPem(s.certificatePem);
+            const getAttr = (subject: typeof cert.subject, shortName: string) =>
+              subject.getField(shortName)?.value ?? null;
+            const cn = getAttr(cert.subject, 'CN');
+            const email = getAttr(cert.subject, 'E') ?? getAttr(cert.subject, 'emailAddress');
+            const org = getAttr(cert.subject, 'O');
+            const ou = getAttr(cert.subject, 'OU');
+            const country = getAttr(cert.subject, 'C');
+            const state = getAttr(cert.subject, 'ST');
+            const locality = getAttr(cert.subject, 'L');
+            const issuerCN = getAttr(cert.issuer, 'CN');
+            const issuerOrg = getAttr(cert.issuer, 'O');
+            const serial = cert.serialNumber;
+            const notBefore = cert.validity.notBefore.toISOString();
+            const notAfter = cert.validity.notAfter.toISOString();
+            // Key usage
+            const kuExt = cert.getExtension('keyUsage') as { digitalSignature?: boolean; nonRepudiation?: boolean; keyEncipherment?: boolean; dataEncipherment?: boolean } | null;
+            const ekuExt = cert.getExtension('extKeyUsage') as { emailProtection?: boolean; codeSigning?: boolean; serverAuth?: boolean; clientAuth?: boolean } | null;
+            const keyUsageParts: string[] = [];
+            if (kuExt?.digitalSignature) keyUsageParts.push('Digital Signature');
+            if (kuExt?.nonRepudiation) keyUsageParts.push('Non Repudiation');
+            if (kuExt?.keyEncipherment) keyUsageParts.push('Key Encipherment');
+            const extKeyUsageParts: string[] = [];
+            if (ekuExt?.emailProtection) extKeyUsageParts.push('Email Protection');
+            if (ekuExt?.codeSigning) extKeyUsageParts.push('Code Signing');
+            if (ekuExt?.clientAuth) extKeyUsageParts.push('Client Authentication');
+            // Algorithm
+            const pubKey = cert.publicKey as { n?: { bitLength?: () => number }; curve?: string };
+            const isRsa = 'n' in pubKey;
+            const keyBits = isRsa ? (pubKey.n?.bitLength?.() ?? 2048) : 256;
+            const algorithm = isRsa ? `RSA ${keyBits} bit` : `ECC ${keyBits} bit`;
+            // SHA-256 fingerprint
+            const md = forge.md.sha256.create();
+            md.update(forge.asn1.toDer(forge.pki.certificateToAsn1(cert)).getBytes());
+            const fp = md.digest().toHex().toUpperCase().match(/.{2}/g)?.join(':') ?? '';
+            certDetails = {
+              cn, email, org, ou, country, state, locality,
+              issuerCN, issuerOrg, serial, notBefore, notAfter,
+              keyUsage: keyUsageParts.join(', ') || 'Digital Signature, Non Repudiation',
+              extKeyUsage: extKeyUsageParts.join(', ') || 'Email Protection, Document Signing',
+              algorithm, fingerprint: fp,
+            };
+          } catch {
+            // Fall back to stored fields
+          }
+        }
+        return {
+          id: s.id,
+          staffId: s.staffId,
+          fullName: s.fullName,
+          email: s.email,
+          department: s.department,
+          jobTitle: s.jobTitle,
+          pkiStatus: s.pkiStatus,
+          certSerial: certDetails.serial ?? s.certSerial,
+          fingerprint: certDetails.fingerprint ?? s.fingerprint,
+          certNotBefore: certDetails.notBefore ?? s.certNotBefore,
+          certNotAfter: certDetails.notAfter ?? s.certNotAfter,
+          certificatePem: s.certificatePem,
+          // X.509 parsed fields
+          cn: certDetails.cn ?? s.fullName,
+          certEmail: certDetails.email ?? s.email,
+          org: certDetails.org ?? 'PIH Qatar',
+          ou: certDetails.ou ?? s.department,
+          country: certDetails.country ?? s.countryRegion,
+          state: certDetails.state ?? s.stateProvince,
+          locality: certDetails.locality ?? s.city,
+          issuerCN: certDetails.issuerCN ?? 'PIH Qatar Internal CA',
+          issuerOrg: certDetails.issuerOrg ?? 'PIH Qatar',
+          keyUsage: certDetails.keyUsage ?? 'Digital Signature, Non Repudiation',
+          extKeyUsage: certDetails.extKeyUsage ?? 'Email Protection, Document Signing',
+          algorithm: certDetails.algorithm ?? 'RSA 2048 bit',
+          commitmentType: s.commitmentType ?? 'Approved this document',
+          purposeForSigning: s.purposeForSigning ?? 'Document signing authorization',
+        };
+      }),
+
+    // List staff members grouped by department (for the department dropdown)
+    listByDepartment: protectedProcedure
+      .input(z.object({ department: z.string().optional() }))
+      .query(async ({ input }) => {
+        const db = getDb();
+        const { staffMembers } = await import('../drizzle/schema.js');
+        const { eq, and, isNotNull } = await import('drizzle-orm');
+        const conditions = [isNotNull(staffMembers.certificatePem)];
+        if (input.department) conditions.push(eq(staffMembers.department, input.department));
+        const rows = await db.select({
+          id: staffMembers.id,
+          staffId: staffMembers.staffId,
+          fullName: staffMembers.fullName,
+          email: staffMembers.email,
+          department: staffMembers.department,
+          jobTitle: staffMembers.jobTitle,
+          pkiStatus: staffMembers.pkiStatus,
+          certSerial: staffMembers.certSerial,
+          certNotAfter: staffMembers.certNotAfter,
+        }).from(staffMembers).where(and(...conditions));
+        return rows;
       }),
   }),
 
