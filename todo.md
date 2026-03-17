@@ -246,3 +246,13 @@
 - [x] Each staff member gets: staffId, firstName, lastName, fullName, email, department, jobTitle, signerRoleTitle, countryRegion, stateProvince, city, commitmentType, purposeForSigning
 - [x] Provision X.509 certificates for all 53 staff members (RSA-2048, SHA-256, 2-year validity)
 - [x] All 53 inserted: 0 skipped, 53 provisioned with encrypted private keys (AES-256-GCM)
+
+## OOXML Signing Fix (Round 22)
+- [x] Fix ooxmlSigningService.ts: correct SignedInfo canonicalization — signs C14N-canonicalized bytes not raw UTF-8 string
+- [x] Fix part digest computation — XML parts are C14N-canonicalized before hashing; binary parts hashed as-is
+- [x] Fix relationship transform — RelationshipTransform + C14N applied correctly to .rels parts
+- [x] Fix SignedInfo references — now includes one <Reference> per signed part URI plus idPackageObject and idOfficeObject
+- [x] Ensure signing is the absolute last step before returning the buffer (generateAsync is the final call)
+- [x] Fix routing.test.ts: signAndForward test used wrong input schema (accessKey/action/comment) — corrected to signatureData/certSubject/certSerial
+- [x] Fix routing.test.ts: signDocument test had 5s timeout — increased to 15s to accommodate DB round-trip
+- [x] All 55 tests passing

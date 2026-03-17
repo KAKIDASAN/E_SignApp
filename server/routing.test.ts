@@ -167,12 +167,12 @@ describe("routing.signDocument", () => {
     const caller = appRouter.createCaller(recipientCtx);
     const result = await caller.routing.signAndForward({
       routingId,
-      accessKey: generatedAccessKey,
-      action: "sign",
-      comment: "Reviewed and approved.",
+      signatureData: "test-signature-data",
+      certSubject: "CN=Test Signer, O=Test Org",
+      certSerial: "0001",
     });
     expect(result.success).toBe(true);
-  });
+  }, 15000);
 
   it("prevents double-signing", async () => {
     if (routingId === 0 || recipientId === 0 || !generatedAccessKey) return;
@@ -181,9 +181,7 @@ describe("routing.signDocument", () => {
     await expect(
       caller.routing.signAndForward({
         routingId,
-        accessKey: generatedAccessKey,
-        action: "sign",
-        comment: "Trying to sign again.",
+        signatureData: "test-signature-data-2",
       })
     ).rejects.toThrow();
   });
