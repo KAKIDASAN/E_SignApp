@@ -239,3 +239,10 @@
 - [ ] Card includes Department dropdown and Staff Member dropdown (filtered by department)
 - [ ] On staff member selection, show certificate summary (name, serial, expiry, status badge)
 - [ ] Wire selected staff certificate to signing.signDocument mutation via staffMemberId
+
+## Seed Staff Department-Wise (Round 21)
+- [x] Seed staffMembers table with realistic department-wise staff records
+- [x] Cover departments: Executive, IT, Finance, HR, Legal, Operations, Engineering, Sales, Marketing, Security
+- [x] Each staff member gets: staffId, firstName, lastName, fullName, email, department, jobTitle, signerRoleTitle, countryRegion, stateProvince, city, commitmentType, purposeForSigning
+- [x] Provision X.509 certificates for all 53 staff members (RSA-2048, SHA-256, 2-year validity)
+- [x] All 53 inserted: 0 skipped, 53 provisioned with encrypted private keys (AES-256-GCM)

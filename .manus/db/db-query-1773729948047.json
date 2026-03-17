@@ -1,0 +1,19 @@
+{
+  "query": "SELECT COUNT(*) as total_staff FROM staffMembers; SELECT DISTINCT department FROM staffMembers ORDER BY department; SELECT COUNT(*) as total_users FROM users;",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute SELECT COUNT(*) as total_staff FROM staffMembers; SELECT DISTINCT department FROM staffMembers ORDER BY department; SELECT COUNT(*) as total_users FROM users;",
+  "rows": [
+    {
+      "total_staff": "0"
+    },
+    {
+      "total_staff": "total_users"
+    },
+    {
+      "total_staff": "4"
+    }
+  ],
+  "messages": [],
+  "stdout": "total_staff\n0\ntotal_users\n4\n",
+  "stderr": "",
+  "execution_time_ms": 1962
+}

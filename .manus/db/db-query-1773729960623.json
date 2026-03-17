@@ -1,0 +1,13 @@
+{
+  "query": "SELECT COUNT(*) as total_staff FROM staffMembers",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute SELECT COUNT(*) as total_staff FROM staffMembers",
+  "rows": [
+    {
+      "total_staff": "0"
+    }
+  ],
+  "messages": [],
+  "stdout": "total_staff\n0\n",
+  "stderr": "",
+  "execution_time_ms": 1605
+}
