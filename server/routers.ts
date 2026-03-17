@@ -132,6 +132,7 @@ import {
   deleteDocumentRouting,
   addRoutingAudit,
   getRoutingAudit,
+  getDb,
 } from "./db";
 import { storagePut } from "./storage";
 import { runValidation } from "./validationOrchestrator";
@@ -2301,7 +2302,8 @@ export const appRouter = router({
     getStaffCert: protectedProcedure
       .input(z.object({ staffId: z.number() }))
       .query(async ({ input }) => {
-        const db = getDb();
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Database not available' });
         const { staffMembers } = await import('../drizzle/schema.js');
         const { eq } = await import('drizzle-orm');
         const rows = await db.select().from(staffMembers).where(eq(staffMembers.id, input.staffId)).limit(1);
@@ -2393,7 +2395,8 @@ export const appRouter = router({
     listByDepartment: protectedProcedure
       .input(z.object({ department: z.string().optional() }))
       .query(async ({ input }) => {
-        const db = getDb();
+        const db = await getDb();
+        if (!db) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Database not available' });
         const { staffMembers } = await import('../drizzle/schema.js');
         const { eq, and, isNotNull } = await import('drizzle-orm');
         const conditions = [isNotNull(staffMembers.certificatePem)];
