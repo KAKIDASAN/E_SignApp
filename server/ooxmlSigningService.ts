@@ -21,7 +21,8 @@
  * ────────────────────────────────────────────────────────────────────────────
  */
 import * as crypto from "crypto";
-import * as forge from "node-forge";
+import forgeLib from "node-forge";
+const forge = forgeLib;
 import JSZip from "jszip";
 
 const NS_XMLDSIG       = "http://www.w3.org/2000/09/xmldsig#";

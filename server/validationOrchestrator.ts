@@ -4,7 +4,8 @@
  * certificate analysis, OCSP checking, timestamp validation, and integrity verification.
  * Computes an overall validation score (0-100).
  */
-import * as forge from "node-forge";
+import forgeLib from "node-forge";
+const forge = forgeLib;
 import { extractPdfSignatures } from "./pdfSignatureExtractor";
 import { parsePkcs7, ParsedCertificate, ParsedPkcs7 } from "./pkcs7Parser";
 import { checkOcsp } from "./ocspChecker";

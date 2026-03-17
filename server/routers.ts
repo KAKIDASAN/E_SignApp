@@ -1180,7 +1180,7 @@ export const appRouter = router({
         if (isDocx) {
           // Build P12 from PEM cert + encrypted private key
           const { decryptPrivateKey } = await import('./keyVaultService.js');
-          const forge = await import('node-forge');
+          const { default: forge } = await import('node-forge');
           // decryptPrivateKey takes a JSON string; if it fails the key is already a PEM
           let privKeyPem: string;
           try {
@@ -1326,7 +1326,7 @@ export const appRouter = router({
             tag: row.encryptionTag,
           });
           // Build a temporary P12 from PEM key + cert using node-forge
-          const forge = await import('node-forge');
+          const { default: forge } = await import('node-forge');
           const privateKey = forge.pki.privateKeyFromPem(privKeyPem);
           const cert = forge.pki.certificateFromPem(row.certPem);
           const p12Asn1 = forge.pkcs12.toPkcs12Asn1(privateKey, [cert], 'ooxml-temp', { algorithm: '3des' });
@@ -1336,7 +1336,7 @@ export const appRouter = router({
           p12Buffer = Buffer.from(input.p12Base64, 'base64');
         } else {
           // Generate ephemeral self-signed cert for the current user
-          const forge = await import('node-forge');
+          const { default: forge } = await import('node-forge');
           const keys = forge.pki.rsa.generateKeyPair(2048);
           const cert = forge.pki.createCertificate();
           cert.publicKey = keys.publicKey;
@@ -2396,7 +2396,7 @@ export const appRouter = router({
         let certDetails: Record<string, string | null> = {};
         if (s.certificatePem) {
           try {
-            const forge = await import('node-forge');
+            const { default: forge } = await import('node-forge');
             const cert = forge.pki.certificateFromPem(s.certificatePem);
             const getAttr = (subject: typeof cert.subject, shortName: string) =>
               subject.getField(shortName)?.value ?? null;

@@ -3,7 +3,8 @@
  * Builds and sends OCSP requests to check certificate revocation status.
  * Returns Good, Revoked, or Unknown status.
  */
-import * as forge from "node-forge";
+import forgeLib from "node-forge";
+const forge = forgeLib;
 import axios from "axios";
 
 export type OcspStatus = "good" | "revoked" | "unknown" | "error";

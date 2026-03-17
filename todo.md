@@ -266,3 +266,9 @@
 
 ## Bug Fix (Round 24)
 - [x] Fix signing.signDocument staffMemberId branch: changed `const { db } = await import('./db.js')` to `const { getDb } = await import('./db.js'); const db = await getDb()` — db is not a named export, only getDb() is
+
+## Bug Fix (Round 25)
+- [x] Fix signing.signDocument OOXML branch: `await import('node-forge')` returns namespace where .pki is undefined; fixed all 4 dynamic imports in routers.ts to `const { default: forge } = await import('node-forge')`
+- [x] Fix ooxmlSigningService.ts: changed `import * as forge from 'node-forge'` to `import forgeLib from 'node-forge'; const forge = forgeLib`
+- [x] Fix ocspChecker.ts, pkcs7Parser.ts, validationOrchestrator.ts: same namespace import pattern fixed
+- [x] All 55 tests passing

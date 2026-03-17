@@ -3,7 +3,8 @@
  * Uses node-forge to parse PKCS#7 DER-encoded signature blobs.
  * Extracts signer info, certificates, and unsigned attributes (timestamps).
  */
-import * as forge from "node-forge";
+import forgeLib from "node-forge";
+const forge = forgeLib;
 
 export interface ParsedCertificate {
   subject: Record<string, string>;
