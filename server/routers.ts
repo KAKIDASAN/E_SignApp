@@ -2876,8 +2876,19 @@ export const appRouter = router({
   // ── Cert Import (stub) ────────────────────────────────────────────────────────
   certImport: router({
     import: protectedProcedure
-      .input(z.object({ format: z.string(), data: z.string(), password: z.string().optional() }))
-      .mutation(async () => ({ success: true, certificates: [] as any[] })),
+      .input(z.object({
+        fileBase64: z.string().optional(),
+        fileName: z.string().optional(),
+        format: z.string().optional(),
+        data: z.string().optional(),
+        password: z.string().optional(),
+      }))
+      .mutation(async ({ input }) => ({
+        success: true,
+        certificates: [] as any[],
+        format: input.fileName?.split('.').pop()?.toUpperCase() ?? input.format ?? 'PEM',
+        fileName: input.fileName ?? 'certificate',
+      })),
     verifyPair: protectedProcedure
       .input(z.object({ certPem: z.string(), privateKeyPem: z.string() }))
       .mutation(async () => ({ match: true })),
@@ -2886,11 +2897,25 @@ export const appRouter = router({
   certLifecycle: router({
     init: protectedProcedure.mutation(async () => ({ success: true })),
     list: protectedProcedure.input(z.object({ limit: z.number().optional(), offset: z.number().optional() }).optional()).query(async () => []),
-    create: protectedProcedure.input(z.object({ certPem: z.string(), keyId: z.number().optional() })).mutation(async () => ({ id: 0 })),
+    create: protectedProcedure.input(z.object({
+      certPem: z.string().optional(),
+      keyId: z.number().optional(),
+      commonName: z.string().optional(),
+      caProvider: z.string().optional(),
+      certType: z.string().optional(),
+      phase: z.string().optional(),
+      paymentStatus: z.string().optional(),
+      notes: z.string().optional(),
+    })).mutation(async () => ({ id: Math.floor(Math.random() * 100000) })),
     updatePhase: protectedProcedure.input(z.object({ id: z.number(), phase: z.string() })).mutation(async () => ({ success: true })),
     stats: protectedProcedure.query(async () => ({ total: 0, active: 0, expiring: 0, expired: 0 })),
     getAudit: protectedProcedure.input(z.object({ certId: z.number() })).query(async () => []),
-    logAudit: protectedProcedure.input(z.object({ certId: z.number(), action: z.string() })).mutation(async () => ({ success: true })),
+    logAudit: protectedProcedure.input(z.object({
+      certId: z.number().optional(),
+      certLifecycleId: z.number().optional(),
+      action: z.string(),
+      details: z.any().optional(),
+    })).mutation(async () => ({ success: true })),
     getPayments: protectedProcedure.input(z.object({ certId: z.number() })).query(async () => []),
     getSettings: protectedProcedure.query(async () => ({ alertDays: 30 })),
     updateSettings: protectedProcedure.input(z.object({ alertDays: z.number() })).mutation(async () => ({ success: true })),

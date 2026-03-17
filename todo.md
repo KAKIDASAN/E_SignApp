@@ -301,3 +301,9 @@
 - [x] Fix: documents.validate now returns full structured response mapping ValidationReport to all UI fields (signatureValid, certificateValid, timestampValid, overallStatus, riskScore, signerName, errorMessages, warningMessages, etc.)
 - [x] Confirmed sign/verify round-trip works correctly with real seeded staff member (Ahmed Al-Rashidi) — integrityOk: true both direct and base64 round-trip
 - [x] All 55 tests passing
+
+## Bug Fix (Round 30)
+- [x] Fix certImport.import: updated schema to accept {fileBase64, fileName, password} (also keeps legacy {format, data} fields as optional)
+- [x] Fix certLifecycle.create: updated schema to accept {commonName, caProvider, certType, phase, paymentStatus, notes} (certPem and keyId now optional)
+- [x] Fix certLifecycle.logAudit: updated schema to accept {certLifecycleId, action, details} (certId now optional)
+- [x] All 55 tests passing
