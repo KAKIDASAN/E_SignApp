@@ -2738,10 +2738,50 @@ export const appRouter = router({
           if (!resp.ok) throw new Error(`Failed to fetch document: ${resp.status}`);
           const fileBuffer = Buffer.from(await resp.arrayBuffer());
           const report = await runValidation(fileBuffer, doc.filename ?? doc.originalName ?? 'document');
-          return { success: true, message: report.summary, isValid: report.isValid, overallScore: report.overallScore };
+          // Map ValidationReport → the structured response expected by ValidationWorkflow UI
+          const sig = report.signatures[0] ?? null;
+          const overallStatus = report.isValid ? 'valid'
+            : (report.signatures.length === 0 ? 'invalid'
+            : (report.overallScore >= 50 ? 'warning' : 'invalid'));
+          return {
+            success: true,
+            message: report.summary,
+            isValid: report.isValid,
+            overallScore: report.overallScore,
+            overallStatus,
+            signatureValid: sig ? sig.integrityValid : false,
+            certificateValid: sig ? sig.certTrusted : false,
+            timestampValid: sig ? sig.timestampPresent : false,
+            signerName: sig?.signerName ?? null,
+            signerEmail: sig?.signerEmail ?? null,
+            signerOrg: sig?.signerOrg ?? null,
+            issuerName: sig?.issuerName ?? null,
+            serialNumber: sig?.serialNumber ?? null,
+            validFrom: sig?.validFrom ?? null,
+            validTo: sig?.validTo ?? null,
+            sigAlgorithm: sig?.sigAlgorithm ?? null,
+            ocspStatus: sig?.ocspStatus ?? 'unknown',
+            timestampTime: sig?.timestampTime ?? null,
+            tsaName: sig?.tsaName ?? null,
+            certExpired: sig?.certExpired ?? false,
+            riskScore: sig ? { score: sig.score, breakdown: sig.scoreBreakdown } : null,
+            errorMessages: report.errors ?? [],
+            warningMessages: report.warnings ?? [],
+            signatures: report.signatures,
+            signerCount: report.signerCount,
+            rawReport: report,
+          };
         } catch (err: unknown) {
           const msg = err instanceof Error ? err.message : String(err);
-          return { success: false, message: msg, isValid: false, overallScore: 0 };
+          return {
+            success: false, message: msg, isValid: false, overallScore: 0,
+            overallStatus: 'invalid', signatureValid: false, certificateValid: false,
+            timestampValid: false, signerName: null, signerEmail: null, signerOrg: null,
+            issuerName: null, serialNumber: null, validFrom: null, validTo: null,
+            sigAlgorithm: null, ocspStatus: 'unknown', timestampTime: null, tsaName: null,
+            certExpired: false, riskScore: null, errorMessages: [msg], warningMessages: [],
+            signatures: [], signerCount: 0, rawReport: null,
+          };
         }
       }),
     delete: protectedProcedure

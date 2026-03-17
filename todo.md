@@ -291,3 +291,13 @@
 - [x] Fix: updated documents.upload to accept fileBase64 (optional) and run the full validation pipeline (upload to S3, runValidation, createValidationResult, createSignatureRecords); legacy fileUrl path preserved
 - [x] documents.validate stub now fetches file from S3 and re-runs runValidation
 - [x] All 55 tests passing
+
+## Bug Fix (Round 29)
+- [ ] Fix OOXML sign/verify: signed DOCX shows "Tampered" — C14N canonicalization or digest computation inconsistent between signDocx and verifyDocx
+- [ ] Write round-trip test script to identify exact failure point
+
+## Bug Fix (Round 29)
+- [x] Root cause: documents.validate returned only {success, message, isValid, overallScore}; ValidationWorkflow UI reads signatureValid, certificateValid, timestampValid, overallStatus, riskScore, errorMessages, warningMessages — all undefined = falsy = always showing 'Tampered'
+- [x] Fix: documents.validate now returns full structured response mapping ValidationReport to all UI fields (signatureValid, certificateValid, timestampValid, overallStatus, riskScore, signerName, errorMessages, warningMessages, etc.)
+- [x] Confirmed sign/verify round-trip works correctly with real seeded staff member (Ahmed Al-Rashidi) — integrityOk: true both direct and base64 round-trip
+- [x] All 55 tests passing
