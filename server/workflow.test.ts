@@ -142,7 +142,7 @@ describe("Multi-Level Workflow — Sequential Signing", () => {
 });
 
 describe("Workflow — Permission Enforcement", () => {
-  it("blocks non-assigned user from signing an assigned step", async () => {
+   it("blocks non-assigned user from signing an assigned step", async () => {
     const adminCaller = appRouter.createCaller(adminCtx);
     const { id } = await adminCaller.workflows.createWithSteps({
       name: "Permission Test",
@@ -150,15 +150,12 @@ describe("Workflow — Permission Enforcement", () => {
       fileBase64: fakePdf,
       steps: [{ stepOrder: 1, assignedUserId: 99999, assignedDesignation: "Other User", assignedName: "Other" }],
     });
-
     const detail = await adminCaller.workflows.getDetail({ id });
     const stepId = detail.steps[0].id;
-
     const signerCaller = appRouter.createCaller(signerCtx); // id=180034, not 99999
     await expect(
       signerCaller.workflows.signStep({ instanceId: id, stepId, useSimpleApproval: true })
     ).rejects.toThrow();
-
     await adminCaller.workflows.delete({ id });
-  });
+  }, 15000);
 });

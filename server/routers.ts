@@ -1102,6 +1102,7 @@ export const appRouter = router({
         useTestCert: z.boolean().optional(),
         certBase64: z.string().optional(),
         certPassword: z.string().optional(),
+        staffMemberId: z.number().optional(),
         reason: z.string().optional(),
         location: z.string().optional(),
         contact: z.string().optional(),
@@ -1113,7 +1114,21 @@ export const appRouter = router({
         let certPem: string;
         let encryptedPrivateKey: string;
         let signerName = ctx.user.name ?? ctx.user.email ?? "Unknown";
-        if (input.useTestCert || !input.certBase64) {
+        if (input.staffMemberId) {
+          // Staff Certificate path — load from staffMembers table
+          const { db } = await import('./db.js');
+          const { staffMembers } = await import('../drizzle/schema.js');
+          const { eq } = await import('drizzle-orm');
+          const rows = await db.select().from(staffMembers).where(eq(staffMembers.id, input.staffMemberId)).limit(1);
+          const staff = rows[0];
+          if (!staff) throw new TRPCError({ code: 'NOT_FOUND', message: 'Staff member not found' });
+          if (staff.pkiStatus !== 'provisioned') throw new TRPCError({ code: 'BAD_REQUEST', message: 'Staff member certificate not provisioned' });
+          if (!staff.certificatePem) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Staff member has no certificate PEM' });
+          if (!staff.encryptedPrivateKey) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Staff member private key not stored. Re-provision the certificate.' });
+          certPem = staff.certificatePem;
+          encryptedPrivateKey = staff.encryptedPrivateKey;
+          signerName = staff.fullName ?? signerName;
+        } else if (input.useTestCert || !input.certBase64) {
           // Generate ephemeral self-signed test certificate
           const testCert = await generateSelfSignedCert({
             commonName: signerName,
@@ -1157,6 +1172,74 @@ export const appRouter = router({
           signerName = (imported as { commonName?: string | null }).commonName ?? signerName;
         }
         const fileBuffer = Buffer.from(input.fileBase64, "base64");
+        const suffix = Date.now().toString(36);
+        const isDocx = input.fileName.toLowerCase().endsWith('.docx') || input.mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+        // ── OOXML path: .docx files must use ooxmlSigningService ─────────────
+        if (isDocx) {
+          // Build P12 from PEM cert + encrypted private key
+          const { decryptPrivateKey } = await import('./keyVaultService.js');
+          const forge = await import('node-forge');
+          // decryptPrivateKey takes a JSON string; if it fails the key is already a PEM
+          let privKeyPem: string;
+          try {
+            privKeyPem = decryptPrivateKey(encryptedPrivateKey);
+          } catch {
+            privKeyPem = encryptedPrivateKey;
+          }
+          const privKey = forge.pki.privateKeyFromPem(privKeyPem);
+          const cert = forge.pki.certificateFromPem(certPem);
+          const p12Asn1 = forge.pkcs12.toPkcs12Asn1(privKey, [cert], 'ooxml-temp', { algorithm: '3des' });
+          const p12Buffer = Buffer.from(forge.asn1.toDer(p12Asn1).getBytes(), 'binary');
+
+          const { signDocx: ooxmlSign } = await import('./ooxmlSigningService.js');
+          const ooxmlResult = await ooxmlSign({
+            docxBuffer: fileBuffer,
+            p12Buffer,
+            p12Password: 'ooxml-temp',
+            commitmentType: input.reason ?? 'Approved this document',
+            signerName,
+          });
+
+          // Upload the OOXML-signed .docx (not the original fileBuffer)
+          const signedKey = `signed/${ctx.user.id}-${suffix}-ooxml-${input.fileName}`;
+          const { url: signedUrl } = await storagePut(
+            signedKey,
+            ooxmlResult.signedDocx,
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          );
+          const docId = await createSignedDocument({
+            userId: ctx.user.id,
+            originalName: input.fileName,
+            signedFileUrl: signedUrl,
+            signedFileKey: signedKey,
+            certId: null as unknown as number,
+            signerName: ooxmlResult.signerName,
+            signerEmail: null,
+            algorithm: 'RSA-SHA256',
+            timestampUsed: ooxmlResult.timestamped,
+            signatureHash: crypto.createHash('sha256').update(ooxmlResult.signedDocx).digest('hex'),
+            fileSize: ooxmlResult.signedDocx.length,
+          });
+          await logAction(ctx.user.id, ctx.user.email ?? null, 'DOCUMENT_SIGN', docId,
+            `OOXML Word signature via SigningWorkflow: ${input.fileName} | signer: ${ooxmlResult.signerName}`);
+          return {
+            downloadUrl: signedUrl,
+            fileName: `signed-${input.fileName}`,
+            signatureId: `OOXML-${docId}-${suffix}`,
+            tsaEmbedded: ooxmlResult.timestamped,
+            tsaName: ooxmlResult.timestamped ? 'FreeTSA.org' : null,
+            tsaUrl: ooxmlResult.timestamped ? 'https://freetsa.org/tsr' : null,
+            tsaGenTime: null,
+            tsaTokenSize: null,
+            algorithm: 'RSA-SHA256',
+            docHash: crypto.createHash('sha256').update(fileBuffer).digest('hex'),
+            certSerial: ooxmlResult.certSerial,
+            certSubject: ooxmlResult.certSubject,
+          };
+        }
+
+        // ── Non-DOCX path: CAdES/PAdES/XAdES/JAdES ───────────────────────────
         const signingResult = await signDocument({
           pdfBuffer: fileBuffer,
           certPem,
@@ -1166,7 +1249,6 @@ export const appRouter = router({
           signerName,
           useTimestamp: true,
         });
-        const suffix = Date.now().toString(36);
         const signedKey = `signed/${ctx.user.id}-${suffix}-signed-${input.fileName}`;
         const { url: signedUrl } = await storagePut(signedKey, fileBuffer, input.mimeType ?? "application/octet-stream");
         const docId = await createSignedDocument({

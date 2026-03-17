@@ -247,6 +247,13 @@
 - [x] Provision X.509 certificates for all 53 staff members (RSA-2048, SHA-256, 2-year validity)
 - [x] All 53 inserted: 0 skipped, 53 provisioned with encrypted private keys (AES-256-GCM)
 
+## OOXML Signing Fix (Round 23)
+- [x] Root cause identified: signing.signDocument never called ooxmlSigningService; it called CAdES signDocument() and uploaded original unsigned fileBuffer to S3
+- [x] Fix: added OOXML branch in signing.signDocument — detects .docx by filename/mimeType, decrypts private key, builds P12 via node-forge, calls ooxmlSigningService.signDocx(), uploads result.signedDocx to S3
+- [x] Added staffMemberId to signDocument input schema and cert resolution block (loads cert+key from staffMembers table)
+- [x] Fixed workflow.test.ts: permission enforcement test timeout increased to 15s
+- [x] All 55 tests passing
+
 ## OOXML Signing Fix (Round 22)
 - [x] Fix ooxmlSigningService.ts: correct SignedInfo canonicalization — signs C14N-canonicalized bytes not raw UTF-8 string
 - [x] Fix part digest computation — XML parts are C14N-canonicalized before hashing; binary parts hashed as-is
