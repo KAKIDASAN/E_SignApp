@@ -1262,7 +1262,8 @@ export async function listStaffMembers(opts?: {
       params
     );
     const total = (countRows as any[])[0]?.cnt ?? 0;
-    const dataParams = [...params, pageSize, offset];
+    // LIMIT/OFFSET must be inlined as integers — MySQL2 prepared statements
+    // reject JS number values for LIMIT/OFFSET in some configurations.
     const [rows] = await conn.execute(
       `SELECT id, staffId as staff_id, firstName as first_name, lastName as last_name,
        fullName as full_name, email, department, jobTitle as job_title, hireDate as hire_date,
@@ -1273,8 +1274,8 @@ export async function listStaffMembers(opts?: {
        addressLine1 as address_line1, addressLine2 as address_line2, city,
        postalCode as postal_code, stateProvince as state_province, countryRegion as country_region,
        commitmentType as commitment_type, purposeForSigning as purpose_for_signing
-       FROM staffMembers ${where} ORDER BY fullName ASC LIMIT ? OFFSET ?`,
-      dataParams
+       FROM staffMembers ${where} ORDER BY fullName ASC LIMIT ${pageSize} OFFSET ${offset}`,
+      params
     );
     return { staff: rows as StaffMemberRow[], total: Number(total) };
   } finally {
