@@ -189,3 +189,8 @@
 - [x] signing.signDocument returns: downloadUrl, fileName, signatureId, tsaEmbedded, tsaName, tsaUrl, tsaGenTime, tsaTokenSize, algorithm, docHash, certSerial, certSubject
 - [x] useTestCert=true generates ephemeral self-signed cert for the current user
 - [x] certBase64 upload: tries P12 first, falls back to PEM-only with ephemeral key
+
+## Bug Fixes (Round 16)
+- [x] Fix /certificates page: "Incorrect arguments to LIMIT" error in listStaffMembers
+- [x] Root cause: MySQL2 conn.execute() requires native integers for LIMIT/OFFSET; Zod-parsed numbers were being passed as floats
+- [x] Fix: wrap page and pageSize with Math.max(1, Math.floor(Number(...))) before use in SQL query

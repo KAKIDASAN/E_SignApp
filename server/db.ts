@@ -1238,8 +1238,8 @@ export async function listStaffMembers(opts?: {
 }): Promise<{ staff: StaffMemberRow[]; total: number }> {
   const conn = await getRawPool();
   try {
-    const page = opts?.page ?? 1;
-    const pageSize = opts?.pageSize ?? 20;
+    const page = Math.max(1, Math.floor(Number(opts?.page ?? 1)));
+    const pageSize = Math.max(1, Math.min(10000, Math.floor(Number(opts?.pageSize ?? 20))));
     const offset = (page - 1) * pageSize;
     const conditions: string[] = [];
     const params: any[] = [];
