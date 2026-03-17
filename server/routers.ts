@@ -1176,8 +1176,130 @@ export const appRouter = router({
           certSubject: signingResult.certSubject,
         };
       }),
-  }),
+    // signDocx — OOXML-compliant Word signature (ECMA-376 Part 2 §13)
+    // Embeds signature inside .docx ZIP so Word shows "Signed by <name>"
+    signDocx: protectedProcedure
+      .input(z.object({
+        fileName:       z.string(),
+        fileBase64:     z.string(),
+        certId:         z.number().optional(),
+        p12Base64:      z.string().optional(),
+        p12Password:    z.string().optional(),
+        commitmentType: z.string().optional(),
+        useTimestamp:   z.boolean().optional(),
+        signerName:     z.string().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const { signDocx: ooxmlSign } = await import('./ooxmlSigningService.js');
+        const docxBuffer = Buffer.from(input.fileBase64, 'base64');
 
+        // Resolve P12 bytes — from vault cert or direct upload
+        let p12Buffer: Buffer;
+        let p12Password = input.p12Password ?? '';
+        if (input.certId) {
+          const { decryptPrivateKey } = await import('./keyVaultService.js');
+          const pool = getRawPool();
+          const [rows] = await pool.execute<any[]>(
+            'SELECT kv.encryptedPrivateKey, kv.encryptionIv, kv.encryptionSalt, kv.encryptionTag, pc.certPem FROM keyVault kv LEFT JOIN pkiCertificates pc ON pc.keyVaultId=kv.id WHERE kv.id=? AND kv.userId=?',
+            [input.certId, ctx.user.id]
+          );
+          if (!rows.length) throw new TRPCError({ code: 'NOT_FOUND', message: 'Certificate not found in vault' });
+          const row = rows[0];
+          const privKeyPem = await decryptPrivateKey({
+            encryptedKey: row.encryptedPrivateKey,
+            iv: row.encryptionIv,
+            salt: row.encryptionSalt,
+            tag: row.encryptionTag,
+          });
+          // Build a temporary P12 from PEM key + cert using node-forge
+          const forge = await import('node-forge');
+          const privateKey = forge.pki.privateKeyFromPem(privKeyPem);
+          const cert = forge.pki.certificateFromPem(row.certPem);
+          const p12Asn1 = forge.pkcs12.toPkcs12Asn1(privateKey, [cert], 'ooxml-temp', { algorithm: '3des' });
+          p12Buffer = Buffer.from(forge.asn1.toDer(p12Asn1).getBytes(), 'binary');
+          p12Password = 'ooxml-temp';
+        } else if (input.p12Base64) {
+          p12Buffer = Buffer.from(input.p12Base64, 'base64');
+        } else {
+          // Generate ephemeral self-signed cert for the current user
+          const forge = await import('node-forge');
+          const keys = forge.pki.rsa.generateKeyPair(2048);
+          const cert = forge.pki.createCertificate();
+          cert.publicKey = keys.publicKey;
+          cert.serialNumber = Date.now().toString(16);
+          cert.validity.notBefore = new Date();
+          cert.validity.notAfter = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+          const attrs = [
+            { name: 'commonName', value: input.signerName ?? ctx.user.name ?? 'Unknown' },
+            { name: 'organizationName', value: 'E-Sign Platform' },
+          ];
+          cert.setSubject(attrs);
+          cert.setIssuer(attrs);
+          cert.sign(keys.privateKey, forge.md.sha256.create());
+          const p12Asn1 = forge.pkcs12.toPkcs12Asn1(keys.privateKey, [cert], 'ephemeral', { algorithm: '3des' });
+          p12Buffer = Buffer.from(forge.asn1.toDer(p12Asn1).getBytes(), 'binary');
+          p12Password = 'ephemeral';
+        }
+
+        const result = await ooxmlSign({
+          docxBuffer,
+          p12Buffer,
+          p12Password,
+          commitmentType: input.commitmentType ?? 'Approved this document',
+          tsaUrl: input.useTimestamp !== false ? 'https://freetsa.org/tsr' : undefined,
+          signerName: input.signerName,
+        });
+
+        // Store signed file in S3
+        const suffix = Date.now().toString(36);
+        const signedKey = `signed/${ctx.user.id}-${suffix}-ooxml-${input.fileName}`;
+        const { storagePut } = await import('./storage.js');
+        const { url: signedUrl } = await storagePut(signedKey, result.signedDocx,
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+
+        // Persist to DB
+        const docId = await createSignedDocument({
+          userId:       ctx.user.id,
+          originalName: input.fileName,
+          signedFileUrl: signedUrl,
+          signedFileKey: signedKey,
+          certId:       input.certId ?? null as unknown as number,
+          signerName:   result.signerName,
+          signerEmail:  null,
+          algorithm:    'RSA-SHA256',
+          timestampUsed: result.timestamped,
+          signatureHash: crypto.createHash('sha256').update(result.signedDocx).digest('hex'),
+          fileSize:     result.signedDocx.length,
+        });
+
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'DOCUMENT_SIGN', docId,
+          `OOXML Word signature: ${input.fileName} | signer: ${result.signerName} | tsa: ${result.timestamped}`);
+
+        return {
+          downloadUrl:    signedUrl,
+          fileName:       `signed-${input.fileName}`,
+          signatureId:    `OOXML-${docId}-${suffix}`,
+          signerName:     result.signerName,
+          certSerial:     result.certSerial,
+          certSubject:    result.certSubject,
+          certIssuer:     result.certIssuer,
+          certNotBefore:  result.certNotBefore,
+          certNotAfter:   result.certNotAfter,
+          signingTime:    result.signingTime,
+          timestamped:    result.timestamped,
+          wordCompatible: true,
+          signatureXmlPreview: result.signatureXml.slice(0, 500) + '...',
+        };
+      }),
+    // verifyDocx — verify OOXML signature in a .docx file
+    verifyDocx: protectedProcedure
+      .input(z.object({ fileBase64: z.string() }))
+      .mutation(async ({ input }) => {
+        const { verifyDocx: ooxmlVerify } = await import('./ooxmlSigningService.js');
+        const docxBuffer = Buffer.from(input.fileBase64, 'base64');
+        return ooxmlVerify(docxBuffer);
+      }),
+  }),
   // ── Workflows ─────────────────────────────────────────────────────────────
   workflows: router({
     createTemplate: protectedProcedure

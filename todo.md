@@ -194,3 +194,18 @@
 - [x] Fix /certificates page: "Incorrect arguments to LIMIT" error in listStaffMembers
 - [x] Root cause: MySQL2 conn.execute() requires native integers for LIMIT/OFFSET; Zod-parsed numbers were being passed as floats
 - [x] Fix: wrap page and pageSize with Math.max(1, Math.floor(Number(...))) before use in SQL query
+
+## OOXML Word Signature Engine (Round 18)
+- [x] Implement ooxmlSigningService.ts: ECMA-376 Part 2 §13 compliant Word signature engine
+- [x] Compute SHA-256 digests for all DOCX parts (with RelationshipTransform for .rels)
+- [x] Build SignedInfo XML with C14N canonicalisation and RSA-SHA256 signature method
+- [x] Sign SignedInfo using node-forge RSA private key
+- [x] Embed KeyInfo with full X.509 certificate chain
+- [x] Add Office SignatureInfoV1 object (commitment type, Office version metadata)
+- [x] Embed signature into DOCX ZIP: _xmlsignatures/sig1.xml, origin.sigs, _rels/.rels, [Content_Types].xml
+- [x] Optional RFC 3161 TSA timestamp embedded as unsigned attribute
+- [x] verifyDocx: extract and verify OOXML signature, check cert expiry
+- [x] signing.signDocx tRPC procedure: supports certId (vault), p12Base64 (upload), or ephemeral self-signed cert
+- [x] signing.verifyDocx tRPC procedure: verify OOXML signature in uploaded .docx
+- [x] Python implementation: ooxml_signer.py (standalone, uses cryptography + lxml)
+- [x] Comprehensive guide: OOXML_DIGITAL_SIGNATURE_GUIDE.md
