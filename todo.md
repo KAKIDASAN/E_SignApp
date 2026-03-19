@@ -329,3 +329,23 @@
 - [x] Fix: Increase timeout for flaky routing.verifyAccessKey test (5s → 10s)
 - [x] All 55 tests passing
 - [x] Checkpoint saved
+
+## Feature: Align to Reference signature_validator Application (Round 33)
+- [x] Copy secureAccess components: PendingDocumentsCard, PrivateKeyVerificationModal, PrivateKeyUploadComponent, PrivateKeyPasteComponent
+- [x] Copy AppLayout.tsx from reference (with HelpNode integration, CA provider badge, full nav groups)
+- [x] Copy DashboardLayout.tsx from reference (updated version)
+- [x] Copy ManusDialog.tsx from reference
+- [x] Copy index.css from reference (dark theme, OKLCH colors)
+- [x] Copy const.ts from reference (with VITE_LOCAL_AUTH support)
+- [x] Copy App.tsx from reference (full routing with all 50+ pages)
+- [x] Copy 43 missing/updated pages from reference (AIAssistant, AdvancedSigning, AlertConfig, ApiKeys, ApplicationVault, AuditLogs, BlockchainExplorer, BulkSigning, CAConfigPanel, CAKeyAccessLog, CAProviderSettings, CASubmission, CSRGenerator, CSRWizard, CertificateDetailsTab, CertificateImport, CertificateManagement, CertificateManager, CertificateRenewal, ComplianceReports, ComponentShowcase, ConfigManagement, DocTypeRegistry, DocumentHistory, Documents, EidasCompliance, EmailSigning, ErrorLog, ExchangePlugins, InternalCA, KeyValidator, MultiPartyWorkflow, NotFound, Playground, SignaturePolicy, SigningRules, SlaDashboard, StaffCertificates, StaffPKI, SystemLogs, Webhooks, WorkflowDesigner, ZohoPlayground)
+- [x] Update Dashboard, SigningWorkflow, UniversalDocumentSigning, KeyPairGenerator, AdminUsers, Login pages to match reference
+- [x] Build passes: 2777 modules transformed, no errors
+- [x] All 55 tests pass
+
+## Feature: Document Access REST Endpoints (Round 33 — Part 2)
+- [x] Create server/documentAccessRoutes.ts: GET /api/documents/pending, POST /api/verify-private-key, POST /api/document/access
+- [x] Register documentAccessRoutes in server/_core/index.ts
+- [x] PendingDocumentsCard now has working backend (joins documentRouting + validationDocuments + signedDocuments)
+- [x] PrivateKeyVerificationModal: verify-private-key endpoint compares key fingerprints
+- [x] Build passes: 2777 modules, 55 tests pass

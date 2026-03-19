@@ -47,6 +47,24 @@ const LEVEL_COLORS: Record<number, string> = {
   3: "bg-red-500/10 text-red-400 border-red-500/20",
 };
 
+const WORKING_LEVELS = [
+  {
+    level: 1,
+    title: "Level 1 (Officer)",
+    scope: "Up to 10,000 — Petty Cash, Direct Purchase",
+  },
+  {
+    level: 2,
+    title: "Level 2 (Manager)",
+    scope: "10,001–100,000 — Quotation, LPO, Service",
+  },
+  {
+    level: 3,
+    title: "Level 3 (Director)",
+    scope: "Above 100,000 — Tender, Contract, CapEx",
+  },
+];
+
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -149,6 +167,8 @@ interface SignResult {
   algorithm: string;
   level: string;
   verificationNote: string;
+  privateKeyPem?: string;
+  privateKeyFileName?: string;
 }
 
 function SignResultPanel({ result, onReset }: { result: SignResult; onReset: () => void }) {
@@ -216,18 +236,28 @@ function SignResultPanel({ result, onReset }: { result: SignResult; onReset: () 
             </Button>
           </a>
         )}
-        {result.manifestUrl && (
-          <a href={result.manifestUrl} target="_blank" rel="noopener noreferrer">
-            <Button className="w-full gap-2" variant="outline">
-              <Download className="w-4 h-4" />
-              Download Signing Manifest (.json)
-            </Button>
-          </a>
-        )}
-        <Button className="w-full gap-2" variant="ghost" onClick={onReset}>
-          <RefreshCw className="w-4 h-4" />
-          Sign Another Document
+      {result.manifestUrl && (
+        <a href={result.manifestUrl} target="_blank" rel="noopener noreferrer">
+          <Button className="w-full gap-2" variant="outline">
+            <Download className="w-4 h-4" />
+            Download Signing Manifest (.json)
+          </Button>
+        </a>
+      )}
+      {result.privateKeyPem && (
+        <Button
+          className="w-full gap-2"
+          variant="outline"
+          onClick={() => downloadBlob(result.privateKeyPem!, result.privateKeyFileName ?? "private-key.pem", "application/x-pem-file")}
+        >
+          <Download className="w-4 h-4" />
+          Download Private Key (.pem)
         </Button>
+      )}
+      <Button className="w-full gap-2" variant="ghost" onClick={onReset}>
+        <RefreshCw className="w-4 h-4" />
+        Sign Another Document
+      </Button>
       </div>
     </div>
   );
@@ -240,6 +270,7 @@ export default function UniversalDocumentSigning() {
   const [fileBase64, setFileBase64] = useState<string>("");
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [signStep, setSignStep] = useState<1 | 2 | 3>(1);
 
   // Key source toggle: "staff" = staff certificate, "vault" = Key Vault key
   const [keySource, setKeySource] = useState<"staff" | "vault">("staff");
@@ -379,6 +410,7 @@ export default function UniversalDocumentSigning() {
     }
     setFile(selectedFile);
     setSignResult(null);
+    setSignStep(1);
     const reader = new FileReader();
     reader.onload = (e) => {
       const base64 = (e.target?.result as string).split(",")[1];
@@ -410,6 +442,7 @@ export default function UniversalDocumentSigning() {
         contact: contact || undefined,
         algorithm,
         level,
+        includePrivateKeyPem: true,
         visualStamp: isPdfFile ? {
           enabled: stampEnabled,
           position: stampPosition,
@@ -471,8 +504,10 @@ export default function UniversalDocumentSigning() {
   };
 
   const selectedSigner = signers?.find(s => s.id === parseInt(certId));
+  const selectedVaultKey = vaultKeys?.entries?.find((k: { id: number }) => k.id === parseInt(vaultKeyId));
   const isEmail = ["eml", "msg"].includes(file?.name.split(".").pop()?.toLowerCase() ?? "");
   const isPdf = file?.name.toLowerCase().endsWith(".pdf") ?? false;
+  const canProceedFromStep1 = keySource === "vault" ? !!vaultKeyId : !!certId;
 
   if (signResult) {
     return (
@@ -489,7 +524,7 @@ export default function UniversalDocumentSigning() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <SignResultPanel result={signResult} onReset={() => { setSignResult(null); setFile(null); setFileBase64(""); }} />
+            <SignResultPanel result={signResult} onReset={() => { setSignResult(null); setFile(null); setFileBase64(""); setSignStep(1); }} />
           </CardContent>
         </Card>
       </div>
@@ -527,6 +562,18 @@ export default function UniversalDocumentSigning() {
 
         {/* ── Sign Tab ── */}
         <TabsContent value="sign" className="space-y-4 mt-4">
+          {file && (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Badge variant="outline" className={signStep === 1 ? "border-primary text-primary" : ""}>Step 1</Badge>
+              <span className={signStep === 1 ? "text-foreground font-medium" : ""}>Select Signing Key</span>
+              <span className="text-muted-foreground">•</span>
+              <Badge variant="outline" className={signStep === 2 ? "border-primary text-primary" : ""}>Step 2</Badge>
+              <span className={signStep === 2 ? "text-foreground font-medium" : ""}>Working Level</span>
+              <span className="text-muted-foreground">•</span>
+              <Badge variant="outline" className={signStep === 3 ? "border-primary text-primary" : ""}>Step 3</Badge>
+              <span className={signStep === 3 ? "text-foreground font-medium" : ""}>Confirm & Sign</span>
+            </div>
+          )}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
 
             {/* Left: File + Options */}
@@ -806,7 +853,8 @@ export default function UniversalDocumentSigning() {
 
             {/* Right: Signer Selection + Summary */}
             <div className="space-y-4">
-              <Card>
+              {signStep === 1 && (
+                <Card>
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base flex items-center gap-2">
                     <Shield className="w-4 h-4" /> Select Signing Key
@@ -923,10 +971,76 @@ export default function UniversalDocumentSigning() {
                     )
                   )}
                 </CardContent>
-              </Card>
+                </Card>
+              )}
+
+              {/* Working Level (informational) */}
+              {signStep === 2 && (
+                <Card>
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base">Working Level</CardTitle>
+                    <CardDescription>Signing authority overview by level</CardDescription>
+                  </CardHeader>
+                  <CardContent className="space-y-2">
+                    {WORKING_LEVELS.map((lvl) => {
+                      const isActive = selectedSigner?.signingLevel === lvl.level;
+                      return (
+                        <div
+                          key={lvl.level}
+                          className={`flex items-start justify-between gap-2 p-3 rounded-lg border ${
+                            isActive ? "border-primary/50 bg-primary/5" : "border-border"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium">{lvl.title}</p>
+                            <p className="text-xs text-muted-foreground">{lvl.scope}</p>
+                          </div>
+                          <Badge
+                            variant="outline"
+                            className={`text-xs shrink-0 ${LEVEL_COLORS[lvl.level] ?? ""}`}
+                          >
+                            Level {lvl.level}
+                          </Badge>
+                        </div>
+                      );
+                    })}
+                  </CardContent>
+                </Card>
+              )}
+
+              {/* Step Navigation */}
+              {file && (
+                <Card>
+                  <CardContent className="pt-6 space-y-2">
+                    <div className="flex gap-2">
+                      <Button
+                        variant="outline"
+                        className="w-full"
+                        onClick={() => setSignStep((s) => (s > 1 ? ((s - 1) as 1 | 2 | 3) : s))}
+                        disabled={signStep === 1}
+                      >
+                        Back
+                      </Button>
+                      <Button
+                        className="w-full"
+                        onClick={() => {
+                          if (signStep === 1 && !canProceedFromStep1) {
+                            toast.error("Please select a signing key first");
+                            return;
+                          }
+                          setSignStep((s) => (s < 3 ? ((s + 1) as 1 | 2 | 3) : s));
+                        }}
+                        disabled={signStep === 3}
+                      >
+                        Next
+                      </Button>
+                    </div>
+                  </CardContent>
+                </Card>
+              )}
 
               {/* Summary */}
-              {file && certId && (
+              {file && ((keySource === "vault" && vaultKeyId) || (keySource === "staff" && certId)) && signStep === 3 && (
                 <Card className="border-primary/30 bg-primary/5">
                   <CardHeader className="pb-2">
                     <CardTitle className="text-sm">Signing Summary</CardTitle>
@@ -944,7 +1058,9 @@ export default function UniversalDocumentSigning() {
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Signer</span>
-                      <span className="font-medium">{selectedSigner?.staffName}</span>
+                      <span className="font-medium">
+                        {keySource === "vault" ? (selectedVaultKey?.keyName ?? "Vault Key") : selectedSigner?.staffName}
+                      </span>
                     </div>
                     <div className="flex justify-between">
                       <span className="text-muted-foreground">Level</span>

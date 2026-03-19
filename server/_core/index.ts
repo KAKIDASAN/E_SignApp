@@ -6,6 +6,7 @@ import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { registerChatRoutes } from "./chat";
 import { registerLocalAuthRoutes } from "./localAuth";
+import { registerDocumentAccessRoutes } from "../documentAccessRoutes";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
@@ -42,6 +43,8 @@ async function startServer() {
   registerLocalAuthRoutes(app);
   // Chat API with streaming and tool calling
   registerChatRoutes(app);
+  // Document access REST endpoints (PendingDocumentsCard / PrivateKeyVerificationModal)
+  registerDocumentAccessRoutes(app);
   // tRPC API
   app.use(
     "/api/trpc",

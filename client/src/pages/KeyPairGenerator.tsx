@@ -15,9 +15,9 @@ import {
   ShieldCheck, ShieldAlert, ShieldX, Zap, Clock, Sparkles,
   Brain, Wand2, ChevronDown, ChevronUp,
 } from "lucide-react";
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
 
@@ -307,8 +307,16 @@ function AISuggestionBanner({ reasoning, warnings, model, onDismiss, expanded, o
 // ─── Main Component ───────────────────────────────────────────────────────────
 
 export default function KeyPairGenerator() {
+  const normalizeCountry = (value: string) =>
+    value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 2);
+
   const [step, setStep] = useState(1);
   const [algorithm, setAlgorithm] = useState<KeyAlgorithm>("ECDSA-P256");
+  const [generateForUserId, setGenerateForUserId] = useState<number | null>(null);
+  const [generateForUserLabel, setGenerateForUserLabel] = useState<string>("");
+  const [generateForDepartment, setGenerateForDepartment] = useState<string>("");
+  const [relatedDocumentId, setRelatedDocumentId] = useState<number | null>(null);
+  const [relatedDocumentLabel, setRelatedDocumentLabel] = useState<string>("");
   const [subject, setSubject] = useState({
     commonName: "", organization: "", organizationalUnit: "",
     country: "", state: "", locality: "", email: "",
@@ -320,6 +328,43 @@ export default function KeyPairGenerator() {
   const [validityDays, setValidityDays] = useState(365);
   const [activeTab, setActiveTab] = useState("private");
   const [copiedField, setCopiedField] = useState<string | null>(null);
+
+  const { data: directoryUsers } = trpc.directory.users.useQuery();
+  const { data: documents } = trpc.documents.list.useQuery({ limit: 200, offset: 0 });
+
+  const groupedDirectoryUsers = useMemo(() => {
+    const groups = new Map<string, typeof directoryUsers>();
+    (directoryUsers ?? []).forEach((u) => {
+      const dept = (u.department ?? "Unassigned").trim() || "Unassigned";
+      if (!groups.has(dept)) groups.set(dept, []);
+      groups.get(dept)!.push(u);
+    });
+    return Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [directoryUsers]);
+
+  const handleGenerateForSelect = (value: string) => {
+    const id = Number(value);
+    const user = (directoryUsers ?? []).find((u) => u.id === id);
+    setGenerateForUserId(Number.isNaN(id) ? null : id);
+    setGenerateForUserLabel(user?.name ?? user?.email ?? "Selected User");
+    setGenerateForDepartment((user?.department ?? "Unassigned").trim() || "Unassigned");
+    setRelatedDocumentId(null);
+    setRelatedDocumentLabel("");
+  };
+
+  const assignableDocuments = useMemo(() => {
+    if (!documents || !generateForUserId) return [];
+    return documents.filter((d: any) =>
+      d.userId === generateForUserId && !["pending_access", "accessed"].includes(d.status)
+    );
+  }, [documents, generateForUserId]);
+
+  const handleRelatedDocumentSelect = (value: string) => {
+    const id = Number(value);
+    const doc = (assignableDocuments ?? []).find((d: any) => d.id === id);
+    setRelatedDocumentId(Number.isNaN(id) ? null : id);
+    setRelatedDocumentLabel(doc?.originalName ?? doc?.filename ?? "Selected Document");
+  };
 
   // ── AI Fill State ──────────────────────────────────────────────────────────
   const [aiFillDialog, setAiFillDialog] = useState<{ open: boolean; tab: "algorithm" | "subject" | "security" | "hsm" }>({ open: false, tab: "subject" });
@@ -352,7 +397,7 @@ export default function KeyPairGenerator() {
           commonName: (f.commonName as string) || "",
           organization: (f.organization as string) || "",
           organizationalUnit: (f.organizationalUnit as string) || "",
-          country: (f.country as string) || "",
+          country: (f.country as string) ? normalizeCountry(f.country as string) : "",
           state: (f.state as string) || "",
           locality: (f.locality as string) || "",
           email: (f.email as string) || "",
@@ -700,13 +745,27 @@ export default function KeyPairGenerator() {
   }, []);
 
   const handleGenerate = () => {
+    const normalizedSubject = subject.commonName ? {
+      ...subject,
+      country: subject.country ? normalizeCountry(subject.country) : "",
+    } : undefined;
+    if (!generateForUserId) {
+      toast.error("Select a user for key assignment.");
+      return;
+    }
+    if (!relatedDocumentId) {
+      toast.error("Select a related document for access control.");
+      return;
+    }
     generateMutation.mutate({
       algorithm,
       passphrase: passphrase || undefined,
       generateCert,
       generateCsr,
       validityDays,
-      subject: subject.commonName ? subject : undefined,
+      generateForUserId: generateForUserId ?? undefined,
+      relatedDocumentId: relatedDocumentId ?? undefined,
+      subject: normalizedSubject,
     });
   };
 
@@ -1555,7 +1614,81 @@ export default function KeyPairGenerator() {
                       </button>
                     </HelpNode>
                   ))}
-                  <Button className="w-full bg-blue-600 hover:bg-blue-700 mt-2" onClick={() => setStep(2)}>
+
+                  {algorithm && (
+                    <div className="mt-4 rounded-lg border border-slate-700 bg-slate-900/60 p-4">
+                      <Label className="text-slate-300 text-sm">Generate Key For</Label>
+                      <Select
+                        value={generateForUserId ? String(generateForUserId) : ""}
+                        onValueChange={handleGenerateForSelect}
+                      >
+                        <SelectTrigger className="bg-slate-800 border-slate-700 text-slate-200 mt-2 w-full">
+                          <SelectValue placeholder="Select a user by department" />
+                        </SelectTrigger>
+                        <SelectContent className="bg-slate-800 border-slate-700 max-h-80">
+                          {groupedDirectoryUsers.length === 0 ? (
+                            <div className="px-2 py-2 text-xs text-slate-400">No active users found.</div>
+                          ) : (
+                            groupedDirectoryUsers.map(([dept, users], idx) => (
+                              <SelectGroup key={dept}>
+                                {idx > 0 && <SelectSeparator />}
+                                <SelectLabel className="text-slate-400">{dept}</SelectLabel>
+                                {users.map((u) => (
+                                  <SelectItem key={u.id} value={String(u.id)} className="text-slate-200">
+                                    {u.name ?? "Unknown"} ({u.employeeId ?? "-"} / {u.email ?? "-"})
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                            ))
+                          )}
+                        </SelectContent>
+                      </Select>
+                      {generateForUserId ? (
+                        <div className="text-xs text-slate-400 mt-2">
+                          Selected: <span className="text-slate-200 font-medium">{generateForUserLabel}</span>
+                          {generateForDepartment ? ` — ${generateForDepartment}` : ""}
+                        </div>
+                      ) : (
+                        <div className="text-xs text-slate-500 mt-2">Select the user who will receive this key.</div>
+                      )}
+                    </div>
+                  )}
+                  {algorithm && generateForUserId && (
+                    <div className="mt-4 rounded-lg border border-slate-700 bg-slate-900/60 p-4">
+                      <Label className="text-slate-300 text-sm">Related Document (Pending Access)</Label>
+                      <Select
+                        value={relatedDocumentId ? String(relatedDocumentId) : ""}
+                        onValueChange={handleRelatedDocumentSelect}
+                      >
+                        <SelectTrigger className="bg-slate-800 border-slate-700 text-slate-200 mt-2 w-full">
+                          <SelectValue placeholder="Select a document for access control" />
+                        </SelectTrigger>
+                        <SelectContent className="bg-slate-800 border-slate-700 max-h-80">
+                          {assignableDocuments.length === 0 ? (
+                            <div className="px-2 py-2 text-xs text-slate-400">No documents available for this user.</div>
+                          ) : (
+                            assignableDocuments.map((doc: any) => (
+                              <SelectItem key={doc.id} value={String(doc.id)} className="text-slate-200">
+                                {doc.originalName ?? doc.filename ?? `Document #${doc.id}`}
+                              </SelectItem>
+                            ))
+                          )}
+                        </SelectContent>
+                      </Select>
+                      {relatedDocumentId ? (
+                        <div className="text-xs text-slate-400 mt-2">
+                          Selected: <span className="text-slate-200 font-medium">{relatedDocumentLabel}</span>
+                        </div>
+                      ) : (
+                        <div className="text-xs text-slate-500 mt-2">Choose the document that will be gated by this key.</div>
+                      )}
+                    </div>
+                  )}
+                  <Button
+                    className="w-full bg-blue-600 hover:bg-blue-700 mt-2"
+                    disabled={!generateForUserId || !relatedDocumentId}
+                    onClick={() => setStep(2)}
+                  >
                     Continue with {algoInfo.label} <ChevronRight className="h-4 w-4 ml-1" />
                   </Button>
                 </CardContent>
@@ -1605,7 +1738,10 @@ export default function KeyPairGenerator() {
                           <Label className="text-slate-300 text-sm">{label}</Label>
                           <Input
                             value={(subject as Record<string, string>)[field]}
-                            onChange={(e) => setSubject(prev => ({ ...prev, [field]: e.target.value }))}
+                            onChange={(e) => setSubject(prev => ({
+                              ...prev,
+                              [field]: field === "country" ? normalizeCountry(e.target.value) : e.target.value,
+                            }))}
                             placeholder={placeholder}
                             className="mt-1 bg-slate-800 border-slate-700 text-slate-200 placeholder:text-muted-foreground"
                           />
