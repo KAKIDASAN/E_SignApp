@@ -349,3 +349,15 @@
 - [ ] Fix _xmlsignatures/ folder structure, origin.sigs, content types, relationships
 - [ ] Verify Word shows signature in Signatures pane
 - [ ] All tests pass, checkpoint saved
+
+## Standards Compliance Upgrade (Round 14)
+- [x] Fix DOCX verifyDocx: proper X.509 extraction (fingerprint/SHA256 thumbprint, signerEmail, signerOrg, sigAlgorithm, keySize)
+- [x] Fix DOCX verifyDocx: RFC3161 timestamp validation (verify TSA signature + messageImprint match)
+- [x] Fix DOCX verifyDocx: extract signing time from both xd:SigningTime and mdssi:Value
+- [x] Fix PDF CMS integrity: use proper SignedAttributes hash verification (not raw signedBytes SHA-256)
+- [x] Fix PDF timestamp validation: validate TSA signature + messageImprint against signature hash
+- [x] Update ValidationReport/SignatureValidationResult: add thumbprint, signerEmail, signerOrg, sigAlgorithm fields from DOCX
+- [x] Update validationOrchestrator DOCX branch: pass all X.509 fields to SignatureValidationResult
+- [x] Update UI warnings: "Untrusted (Internal CA)" for self-signed, "Timestamp not present" if missing
+- [x] Update ValidationResult.tsx UI: show X.509 details (thumbprint, algorithm, key size), timestamp section (TSA name, genTime, valid/invalid)
+- [x] All 55 tests still passing

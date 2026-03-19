@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import {
   CheckCircle2, XCircle, AlertTriangle, Clock, Shield,
   FileText, Award, Calendar, Hash, Building2, Mail,
-  ArrowLeft, Play, Loader2, RefreshCw, PenLine
+  ArrowLeft, Play, Loader2, RefreshCw, PenLine, Key, Timer, Fingerprint
 } from "lucide-react";
 import { Link, useParams } from "wouter";
 import { toast } from "sonner";
@@ -250,24 +250,26 @@ export default function ValidationResult() {
                 )}
               </CardContent>
             </Card>
-
             {/* Certificate Details */}
             <Card className="border-border lg:col-span-2">
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm font-semibold text-muted-foreground flex items-center gap-2">
                   <Award className="h-4 w-4 text-blue-600" />
-                  Certificate Details
+                  Certificate Details (X.509)
                 </CardTitle>
               </CardHeader>
               <CardContent className="pt-0">
                 <div className="grid sm:grid-cols-2 gap-x-8">
                   <div>
+                    <InfoRow label="Signed By" value={validation.signerName} />
+                    <InfoRow label="Issued By" value={validation.certificateIssuer} />
                     <InfoRow label="Subject" value={validation.certificateSubject} />
-                    <InfoRow label="Issuer" value={validation.certificateIssuer} />
                     <InfoRow label="Serial Number" value={validation.certificateSerial} mono />
+                    <InfoRow label="Algorithm" value={(validation as any).sigAlgorithm ?? null} />
+                    <InfoRow label="Key Size" value={(validation as any).keySize ? `${(validation as any).keySize} bits` : null} />
                   </div>
                   <div>
-                    <InfoRow label="Thumbprint" value={validation.certificateThumbprint} mono />
+                    <InfoRow label="SHA-256 Thumbprint" value={validation.certificateThumbprint} mono />
                     <InfoRow
                       label="Valid From"
                       value={validation.certificateNotBefore
@@ -280,10 +282,64 @@ export default function ValidationResult() {
                         ? format(new Date(validation.certificateNotAfter), "PPpp")
                         : null}
                     />
+                    {/* Trust status badge */}
+                    <div className="py-2">
+                      {validation.certificateIssuer && validation.certificateSubject &&
+                        validation.certificateIssuer === validation.certificateSubject ? (
+                        <Badge variant="outline" className="bg-amber-50 text-amber-700 border-amber-200">
+                          <AlertTriangle className="h-3 w-3 mr-1" />
+                          Untrusted (Internal CA)
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">
+                          <CheckCircle2 className="h-3 w-3 mr-1" />
+                          Certificate Authority Signed
+                        </Badge>
+                      )}
+                    </div>
                   </div>
                 </div>
                 {!validation.certificateSubject && (
                   <p className="text-xs text-slate-400 py-4 text-center">No certificate details available</p>
+                )}
+              </CardContent>
+            </Card>
+
+            {/* Timestamp Section */}
+            <Card className="border-border lg:col-span-2">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-semibold text-muted-foreground flex items-center gap-2">
+                  <Timer className="h-4 w-4 text-blue-600" />
+                  Timestamp (RFC 3161)
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="pt-0">
+                {validation.timestampValid ? (
+                  <div className="grid sm:grid-cols-2 gap-x-8">
+                    <div>
+                      <InfoRow
+                        label="Signed At"
+                        value={validation.signatureTimestamp
+                          ? format(new Date(validation.signatureTimestamp), "PPpp")
+                          : null}
+                      />
+                      <InfoRow label="Timestamp Authority" value={(validation as any).tsaName ?? null} />
+                    </div>
+                    <div className="flex items-center gap-2 py-2">
+                      <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">
+                        <CheckCircle2 className="h-3 w-3 mr-1" />
+                        RFC 3161 Valid
+                      </Badge>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-3 py-3">
+                    <AlertTriangle className="h-5 w-5 text-amber-500" />
+                    <div>
+                      <p className="text-sm font-medium text-amber-700">Timestamp not present</p>
+                      <p className="text-xs text-slate-500">Signing time is from the signer's local clock and cannot be independently verified. Consider using a TSA (e.g., FreeTSA, DigiCert) for long-term validity.</p>
+                    </div>
+                  </div>
                 )}
               </CardContent>
             </Card>

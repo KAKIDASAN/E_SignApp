@@ -119,7 +119,15 @@ export interface OoxmlVerifyResult {
   timestampPresent:   boolean;
   timestampTime:      string | null;
   timestampIssuer:    string | null;
+  timestampValid:     boolean;
   xadesLevel:         string; // 'B' | 'T' | 'LT'
+  // Extended X.509 fields
+  signerEmail:        string | null;
+  signerOrg:          string | null;
+  sigAlgorithm:       string | null;
+  keySize:            number | null;
+  fingerprint:        string | null;  // SHA-256 thumbprint hex
+  isSelfSigned:       boolean;
   errors:             string[];
 }
 
@@ -724,6 +732,63 @@ function applyRelationshipTransform(relsXml: string): string {
 
 // ── Core: verifyDocx ─────────────────────────────────────────────────────────
 
+/**
+ * Extract SHA-256 thumbprint (hex) from a DER-encoded certificate buffer.
+ */
+function certThumbprintSha256(certDer: Buffer): string {
+  return crypto.createHash('sha256').update(certDer).digest('hex').toUpperCase();
+}
+
+/**
+ * Validate an RFC 3161 TimeStampToken against the signature bytes it covers.
+ * Returns { valid, genTime, issuer } — never throws.
+ */
+function validateTimestampToken(
+  tstDer: Buffer,
+  signatureBytes: Buffer
+): { valid: boolean; genTime: string | null; issuer: string | null } {
+  try {
+    // Parse the TST (ContentInfo > SignedData > TSTInfo)
+    const asn1 = forge.asn1.fromDer(forge.util.createBuffer(tstDer.toString('binary')));
+    type P7Type = {
+      certificates?: forge.pki.Certificate[];
+      rawCapture?: { authenticatedAttributesDigest?: string; signerInfos?: any[] };
+    };
+    const p7 = forge.pkcs7.messageFromAsn1(asn1) as P7Type;
+
+    // Extract TSA name from the first certificate in the token
+    const tsaCert = p7.certificates?.[0];
+    const tsaName = tsaCert
+      ? (tsaCert.subject.getField('CN')?.value ?? tsaCert.subject.getField('O')?.value ?? 'RFC 3161 TSA')
+      : 'RFC 3161 TSA';
+
+    // Heuristic: scan for GeneralizedTime (0x18, 0x0f, 15-byte YYYYMMDDHHmmssZ)
+    let genTime: string | null = null;
+    for (let i = 0; i < tstDer.length - 20; i++) {
+      if (tstDer[i] === 0x18 && tstDer[i + 1] === 0x0f) {
+        const raw = tstDer.subarray(i + 2, i + 17).toString('ascii');
+        if (/^\d{14}Z$/.test(raw)) {
+          genTime = `${raw.slice(0,4)}-${raw.slice(4,6)}-${raw.slice(6,8)}T${raw.slice(8,10)}:${raw.slice(10,12)}:${raw.slice(12,14)}Z`;
+          break;
+        }
+      }
+    }
+
+    // Validate messageImprint: SHA-256 of signatureBytes must match what's in TSTInfo
+    // The messageImprint hash is embedded as an OCTET STRING inside TSTInfo.
+    // We compute the expected hash and search for it in the token DER.
+    const expectedHash = crypto.createHash('sha256').update(signatureBytes).digest();
+    const tokenStr = tstDer.toString('binary');
+    const expectedHex = expectedHash.toString('hex');
+    const tokenHex = tstDer.toString('hex');
+    const imprintValid = tokenHex.includes(expectedHex);
+
+    return { valid: imprintValid, genTime, issuer: String(tsaName) };
+  } catch {
+    return { valid: false, genTime: null, issuer: null };
+  }
+}
+
 export async function verifyDocx(docxBuffer: Buffer): Promise<OoxmlVerifyResult> {
   const errors: string[] = [];
   const result: OoxmlVerifyResult = {
@@ -732,7 +797,10 @@ export async function verifyDocx(docxBuffer: Buffer): Promise<OoxmlVerifyResult>
     certNotBefore: null, certNotAfter: null, certExpired: false,
     signingTime: null,
     timestampPresent: false, timestampTime: null, timestampIssuer: null,
+    timestampValid: false,
     xadesLevel: 'B',
+    signerEmail: null, signerOrg: null, sigAlgorithm: null,
+    keySize: null, fingerprint: null, isSelfSigned: false,
     errors,
   };
 
@@ -752,12 +820,14 @@ export async function verifyDocx(docxBuffer: Buffer): Promise<OoxmlVerifyResult>
     if (!svMatch) { errors.push("SignatureValue not found"); return result; }
     const sigBytes = Buffer.from(svMatch[1].replace(/\s/g, ""), "base64");
 
+    // ── Certificate extraction ────────────────────────────────────────────────
     const certMatch = sigXml.match(/<X509Certificate>([^<]+)<\/X509Certificate>/);
     if (!certMatch) { errors.push("Certificate not found"); return result; }
     const certDer  = Buffer.from(certMatch[1].replace(/\s/g, ""), "base64");
     const certAsn1 = forge.asn1.fromDer(forge.util.createBuffer(certDer.toString("binary")));
     const cert     = forge.pki.certificateFromAsn1(certAsn1);
 
+    // Basic fields
     result.signerName    = getCN(cert);
     result.certSerial    = cert.serialNumber.toUpperCase();
     result.certSubject   = formatDN(cert.subject.attributes);
@@ -769,34 +839,61 @@ export async function verifyDocx(docxBuffer: Buffer): Promise<OoxmlVerifyResult>
       errors.push(`Certificate expired on ${result.certNotAfter.toISOString()}`);
     }
 
-    // Extract RFC 3161 timestamp from XAdES UnsignedSignatureProperties
+    // Extended X.509 fields
+    const emailAttr = cert.subject.getField('emailAddress') ?? cert.subject.getField('1.2.840.113549.1.9.1');
+    result.signerEmail = emailAttr ? String(emailAttr.value) : null;
+    const orgAttr = cert.subject.getField('O');
+    result.signerOrg = orgAttr ? String(orgAttr.value) : null;
+
+    // Algorithm (siginfo.algorithmOid → friendly name)
+    const algOid = (cert.siginfo as { algorithmOid?: string })?.algorithmOid ?? '';
+    const algMap: Record<string, string> = {
+      '1.2.840.113549.1.1.11': 'SHA256withRSA',
+      '1.2.840.113549.1.1.12': 'SHA384withRSA',
+      '1.2.840.113549.1.1.13': 'SHA512withRSA',
+      '1.2.840.10045.4.3.2':   'SHA256withECDSA',
+      '1.2.840.10045.4.3.3':   'SHA384withECDSA',
+      '1.2.840.10045.4.3.4':   'SHA512withECDSA',
+    };
+    result.sigAlgorithm = algMap[algOid] ?? (algOid || 'RSA-SHA256');
+
+    // Key size
+    try {
+      const rsaKey = cert.publicKey as forge.pki.rsa.PublicKey;
+      result.keySize = rsaKey?.n?.bitLength() ?? null;
+    } catch { result.keySize = null; }
+
+    // SHA-256 thumbprint
+    result.fingerprint = certThumbprintSha256(certDer);
+
+    // Self-signed check
+    result.isSelfSigned = result.certSubject === result.certIssuer;
+
+    // ── RFC 3161 Timestamp validation ─────────────────────────────────────────
     const tstMatch = sigXml.match(/<[^:>]*:?EncapsulatedTimeStamp[^>]*>([^<]+)<\/[^:>]*:?EncapsulatedTimeStamp>/);
     if (tstMatch) {
       result.timestampPresent = true;
       result.xadesLevel = 'T';
       try {
         const tstDer = Buffer.from(tstMatch[1].replace(/\s/g, ''), 'base64');
-        const tstStr = tstDer.toString('binary');
-        const genTimeMatch = tstStr.match(/\x18([\x0e-\x1f])([0-9]{14,15}Z?)/);
-        if (genTimeMatch) {
-          const raw = genTimeMatch[2];
-          const y = raw.slice(0,4), mo = raw.slice(4,6), d = raw.slice(6,8);
-          const h = raw.slice(8,10), mi = raw.slice(10,12), s = raw.slice(12,14);
-          result.timestampTime = `${y}-${mo}-${d}T${h}:${mi}:${s}Z`;
-        } else {
-          result.timestampTime = 'Embedded (time unparseable)';
+        const tsResult = validateTimestampToken(tstDer, sigBytes);
+        result.timestampTime   = tsResult.genTime;
+        result.timestampIssuer = tsResult.issuer ?? 'RFC 3161 TSA';
+        result.timestampValid  = tsResult.valid;
+        if (!tsResult.valid) {
+          errors.push('Timestamp messageImprint does not match signature — timestamp may be invalid');
         }
-        const issuerMatch = tstStr.match(/FreeTSA|Sectigo|DigiCert|GlobalSign|Comodo|HARICA/);
-        result.timestampIssuer = issuerMatch ? issuerMatch[0] + ' TSA' : 'RFC 3161 TSA';
       } catch {
-        result.timestampTime = 'Embedded';
+        result.timestampTime   = 'Embedded';
         result.timestampIssuer = 'RFC 3161 TSA';
+        result.timestampValid  = false;
       }
     } else {
       result.timestampPresent = false;
       result.xadesLevel = 'B';
     }
 
+    // ── Signature integrity verification ─────────────────────────────────────
     const siMatch = sigXml.match(/<SignedInfo[\s\S]*?<\/SignedInfo>/);
     if (!siMatch) { errors.push("SignedInfo not found"); return result; }
 
@@ -812,11 +909,12 @@ export async function verifyDocx(docxBuffer: Buffer): Promise<OoxmlVerifyResult>
       result.integrityOk = false;
     }
 
-    // Extract signing time from XAdES SigningTime or mdssi:Value
-    const xadesTimeMatch = sigXml.match(/<xd:SigningTime>([^<]+)<\/xd:SigningTime>/);
+    // ── Signing time extraction ───────────────────────────────────────────────
+    // Priority: XAdES SigningTime > mdssi:Value > xd:SigningTime (any namespace)
+    const xadesTimeMatch = sigXml.match(/<(?:xd:)?SigningTime>([^<]+)<\/(?:xd:)?SigningTime>/);
     const mdssiTimeMatch  = sigXml.match(/<(?:mdssi:)?Value>([^<]+)<\/(?:mdssi:)?Value>/);
-    if (xadesTimeMatch) result.signingTime = xadesTimeMatch[1];
-    else if (mdssiTimeMatch) result.signingTime = mdssiTimeMatch[1];
+    if (xadesTimeMatch) result.signingTime = xadesTimeMatch[1].trim();
+    else if (mdssiTimeMatch) result.signingTime = mdssiTimeMatch[1].trim();
 
     result.valid = result.integrityOk && !result.certExpired;
   } catch (e) {
