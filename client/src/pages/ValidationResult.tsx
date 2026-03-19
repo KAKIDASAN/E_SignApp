@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import {
   CheckCircle2, XCircle, AlertTriangle, Clock, Shield,
   FileText, Award, Calendar, Hash, Building2, Mail,
-  ArrowLeft, Play, Loader2, RefreshCw
+  ArrowLeft, Play, Loader2, RefreshCw, PenLine
 } from "lucide-react";
 import { Link, useParams } from "wouter";
 import { toast } from "sonner";
@@ -120,30 +120,38 @@ export default function ValidationResult() {
               Back to Documents
             </Button>
           </Link>
-          {(doc.status === "pending" || doc.status === "error") && (
-            <Button
-              size="sm"
-              className="bg-blue-600 hover:bg-blue-700 text-white gap-2"
-              disabled={validateMutation.isPending}
-              onClick={() => validateMutation.mutate({ id: docId })}
-            >
-              {validateMutation.isPending
-                ? <><Loader2 className="h-4 w-4 animate-spin" />Validating...</>
-                : <><Play className="h-4 w-4" />Run Validation</>}
-            </Button>
-          )}
-          {((doc.status as string) === "valid" || (doc.status as string) === "invalid" || (doc.status as string) === "warning") && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="gap-2"
-              disabled={validateMutation.isPending}
-              onClick={() => validateMutation.mutate({ id: docId })}
-            >
-              <RefreshCw className="h-4 w-4" />
-              Re-validate
-            </Button>
-          )}
+          <div className="flex items-center gap-2">
+            <Link href="/sign">
+              <Button size="sm" variant="outline" className="gap-2 text-purple-600 border-purple-200 hover:bg-purple-50">
+                <PenLine className="h-4 w-4" />
+                Sign Document
+              </Button>
+            </Link>
+            {(doc.status === "pending" || doc.status === "error") && (
+              <Button
+                size="sm"
+                className="bg-blue-600 hover:bg-blue-700 text-white gap-2"
+                disabled={validateMutation.isPending}
+                onClick={() => validateMutation.mutate({ id: docId })}
+              >
+                {validateMutation.isPending
+                  ? <><Loader2 className="h-4 w-4 animate-spin" />Validating...</>
+                  : <><Play className="h-4 w-4" />Run Validation</>}
+              </Button>
+            )}
+            {((doc.status as string) === "valid" || (doc.status as string) === "invalid" || (doc.status as string) === "warning") && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-2"
+                disabled={validateMutation.isPending}
+                onClick={() => validateMutation.mutate({ id: docId })}
+              >
+                <RefreshCw className="h-4 w-4" />
+                Re-validate
+              </Button>
+            )}
+          </div>
         </div>
 
         {/* Overall Status Banner */}

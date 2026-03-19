@@ -188,7 +188,23 @@ export const appRouter = router({
           designation: user.designation ?? (isOwner ? 'Platform Owner' : 'System Administrator'),
         };
       }
-      return user;
+      // Apply role-based default permissions when user has no explicit permissions set
+      const ROLE_DEFAULT_PERMISSIONS: Record<string, string[]> = {
+        admin: ['*'],
+        signer: ['dashboard', 'sign', 'history', 'keys', 'vault', 'certificates', 'advanced_signing', 'bulk_signing', 'workflows', 'approval_workflow', 'email_signing', 'employee_directory', 'document_inbox'],
+        auditor: ['dashboard', 'validate', 'history', 'audit', 'compliance', 'eidas', 'blockchain'],
+        viewer: ['dashboard', 'history'],
+      };
+      const rbacRole = (user as any).rbacRole ?? 'viewer';
+      const existingPerms = (user as any).permissions as string[] | null | undefined;
+      const hasExplicitPerms = Array.isArray(existingPerms) && existingPerms.length > 0;
+      const effectivePermissions = hasExplicitPerms
+        ? existingPerms!
+        : (ROLE_DEFAULT_PERMISSIONS[rbacRole] ?? ROLE_DEFAULT_PERMISSIONS.viewer);
+      return {
+        ...user,
+        permissions: effectivePermissions,
+      };
     }),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);

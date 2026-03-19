@@ -313,3 +313,10 @@
 - [x] Fix: Changed staffPki.departments from adminProcedure to protectedProcedure in routers.ts
 - [x] Fix: Increased flaky routing.verifyAccessKey test timeout from 5s to 15s
 - [x] All 55 tests pass
+
+## Bug Fix: Sign Button Missing from Document (Round 35)
+- [x] Diagnose: auth.me returned user with permissions=[] for non-admin/non-owner users (rbacRole='viewer' default)
+- [x] Fix: auth.me now applies ROLE_DEFAULT_PERMISSIONS as fallback when permissions is empty
+- [x] Fix: Added 'Sign' action button per row in DocumentHistory (hover-visible, purple, links to /sign)
+- [x] Fix: Added 'Sign Document' button to ValidationResult page header actions
+- [x] Build passes (2,777 modules), all 55 tests pass

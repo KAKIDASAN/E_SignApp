@@ -25,7 +25,7 @@ import { Link } from "wouter";
 import {
   FileText, CheckCircle2, XCircle, AlertTriangle, Clock,
   ArrowDownToLine, ArrowUpFromLine, Search, Filter, RefreshCw,
-  Shield, User, PlayCircle, Trash2, Download, Link2
+  Shield, User, PlayCircle, Trash2, Download, Link2, PenLine
 } from "lucide-react";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -364,6 +364,9 @@ export default function DocumentHistory() {
                             <div className="flex items-center gap-1">
                               <Button asChild size="sm" variant="ghost" className="h-7 text-xs">
                                 <Link href={`/documents/${doc.id}`}>View</Link>
+                              </Button>
+                              <Button asChild size="sm" variant="ghost" className="h-7 text-xs text-purple-600 hover:text-purple-700 hover:bg-purple-50 opacity-0 group-hover:opacity-100 transition-opacity" title="Sign this document">
+                                <Link href="/sign"><PenLine className="w-3 h-3 mr-1" />Sign</Link>
                               </Button>
                               {/* P7 chain download — only shown for signed_out documents that have a stored .p7b */}
                               {doc.direction === "signed_out" && Boolean(doc.p7bUrl) && (
