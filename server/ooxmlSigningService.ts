@@ -76,12 +76,20 @@ const NS_XADES         = "http://uri.etsi.org/01903/v1.3.2#";
 const NS_XADES_SIGNED_PROPS = "http://uri.etsi.org/01903#SignedProperties";
 
 export interface OoxmlSignOptions {
-  docxBuffer:      Buffer;
-  p12Buffer:       Buffer;
-  p12Password?:    string;
-  commitmentType?: string;
-  tsaUrl?:         string;
-  signerName?:     string;
+  docxBuffer:          Buffer;
+  p12Buffer:           Buffer;
+  p12Password?:        string;
+  commitmentType?:     string;
+  tsaUrl?:             string;
+  signerName?:         string;
+  /** Signer's email address — shown in Word's Signature Details dialog */
+  signerEmail?:        string;
+  /** Signer's job title / designation — shown in Word's Signature Details dialog */
+  signerTitle?:        string;
+  /** Signer's organisation — shown in Word's Signature Details dialog */
+  signerOrganization?: string;
+  /** Signing location (city/country) */
+  signerLocation?:     string;
 }
 
 export interface OoxmlSignResult {
@@ -280,10 +288,14 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
   const {
     docxBuffer,
     p12Buffer,
-    p12Password    = "",
-    commitmentType = "Approved this document",
+    p12Password      = "",
+    commitmentType   = "Approved this document",
     tsaUrl,
-    signerName: overrideName,
+    signerName:      overrideName,
+    signerEmail      = "",
+    signerTitle      = "",
+    signerOrganization = "",
+    signerLocation   = "",
   } = opts;
 
   // 1. Load P12
@@ -411,9 +423,17 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     `<SignatureProperty Id="idOfficeV1Details" Target="#idPackageSignature">` +
     `<dssi:SignatureInfoV1 xmlns:dssi="${NS_OFFICE_DS}">` +
     `<dssi:SetupID>{00000000-0000-0000-0000-000000000000}</dssi:SetupID>` +
-    `<dssi:SignatureText/>` +
+    `<dssi:SignatureText>${overrideName ?? getCN(certificate)}</dssi:SignatureText>` +
     `<dssi:SignatureImage/>` +
     `<dssi:SignatureComments>${commitmentType}</dssi:SignatureComments>` +
+    `<dssi:SignatureType>1</dssi:SignatureType>` +
+    `<dssi:SignerInfo>` +
+    `<dssi:Name>${overrideName ?? getCN(certificate)}</dssi:Name>` +
+    `<dssi:Title>${signerTitle}</dssi:Title>` +
+    `<dssi:EMail>${signerEmail}</dssi:EMail>` +
+    `<dssi:Organization>${signerOrganization}</dssi:Organization>` +
+    `<dssi:Location>${signerLocation}</dssi:Location>` +
+    `</dssi:SignerInfo>` +
     `<dssi:WindowsVersion>10.0</dssi:WindowsVersion>` +
     `<dssi:OfficeVersion>16.0</dssi:OfficeVersion>` +
     `<dssi:ApplicationVersion>16.0</dssi:ApplicationVersion>` +
@@ -424,7 +444,6 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     `<dssi:SignatureProviderId>{00000000-0000-0000-0000-000000000000}</dssi:SignatureProviderId>` +
     `<dssi:SignatureProviderUrl/>` +
     `<dssi:SignatureProviderDetails>9</dssi:SignatureProviderDetails>` +
-    `<dssi:SignatureType>1</dssi:SignatureType>` +
     `<dssi:ManifestHashAlgorithm>${NS_SHA256}</dssi:ManifestHashAlgorithm>` +
     `</dssi:SignatureInfoV1>` +
     `</SignatureProperty>` +
@@ -468,14 +487,14 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     `<xd:SignaturePolicyImplied/>` +
     `</xd:SignaturePolicyIdentifier>` +
     `<xd:SignatureProductionPlace>` +
-    `<xd:City/>` +
+    `<xd:City>${signerLocation}</xd:City>` +
     `<xd:StateOrProvince/>` +
     `<xd:PostalCode/>` +
     `<xd:CountryName/>` +
     `</xd:SignatureProductionPlace>` +
     `<xd:SignerRole>` +
     `<xd:ClaimedRoles>` +
-    `<xd:ClaimedRole> </xd:ClaimedRole>` +
+    `<xd:ClaimedRole>${signerTitle || signerOrganization || "Signer"}</xd:ClaimedRole>` +
     `</xd:ClaimedRoles>` +
     `</xd:SignerRole>` +
     `</xd:SignedSignatureProperties>` +

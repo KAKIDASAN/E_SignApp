@@ -1214,6 +1214,10 @@ export const appRouter = router({
             p12Password: 'ooxml-temp',
             commitmentType: input.reason ?? 'Approved this document',
             signerName,
+            signerEmail:        ctx.user.email ?? "",
+            signerTitle:        ctx.user.designation ?? "",
+            signerOrganization: ctx.user.department ?? "",
+            signerLocation:     input.location ?? "",
           });
 
           // Upload the OOXML-signed .docx (not the original fileBuffer)
