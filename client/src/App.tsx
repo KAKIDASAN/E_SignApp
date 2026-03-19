@@ -1,10 +1,15 @@
 import { Toaster } from "@/components/ui/sonner";
+import Login from "@/pages/Login";
+import Unauthorized from "@/pages/Unauthorized";
+import ProtectedRoute from "@/components/ProtectedRoute";
+import { PERMISSIONS } from "@/lib/permissions";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import NotFound from "@/pages/NotFound";
 import { Route, Switch } from "wouter";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { HelpProvider, HelpButton } from "./components/HelpSystem";
+// ─── Core Pages ───────────────────────────────────────────────────────────────
 import Dashboard from "./pages/Dashboard";
 import Documents from "./pages/Documents";
 import ValidationResult from "./pages/ValidationResult";
@@ -22,9 +27,8 @@ import ValidationWorkflow from "./pages/ValidationWorkflow";
 import DocumentHistory from "./pages/DocumentHistory";
 import ConfigManagement from "./pages/ConfigManagement";
 import KeyPairGenerator from "@/pages/KeyPairGenerator";
-import KeyValidator from "@/pages/KeyValidator";
 import ApplicationVault from "@/pages/ApplicationVault";
-// ─── New Tier Pages ────────────────────────────────────────────────────────────
+// ─── Advanced Tier Pages ──────────────────────────────────────────────────────
 import CSRWizard from "@/pages/CSRWizard";
 import CertificateImport from "@/pages/CertificateImport";
 import InternalCA from "@/pages/InternalCA";
@@ -46,7 +50,13 @@ import SigningRules from "@/pages/SigningRules";
 import UniversalDocumentSigning from "@/pages/UniversalDocumentSigning";
 import ErrorLog from "@/pages/ErrorLog";
 import CertificateManagement from "@/pages/CertificateManagement";
-import Login from "@/pages/Login";
+// ─── Document Routing & Employee Directory ───────────────────────────────────
+import EmployeeDirectory from "@/pages/EmployeeDirectory";
+import DocumentInbox from "@/pages/DocumentInbox";
+// ─── Approval Workflow Pages ─────────────────────────────────────────────────
+import ApprovalWorkflows from "@/pages/ApprovalWorkflows";
+import WorkflowCreate from "@/pages/WorkflowCreate";
+import WorkflowApproval from "@/pages/WorkflowApproval";
 // ─── WBS Pages ────────────────────────────────────────────────────────────────
 import WorkflowDesigner from "@/pages/WorkflowDesigner";
 import DocTypeRegistry from "@/pages/DocTypeRegistry";
@@ -57,56 +67,65 @@ import SystemLogs from "@/pages/SystemLogs";
 function Router() {
   return (
     <Switch>
-      {/* Core */}
-      <Route path="/" component={Dashboard} />
-      <Route path="/documents" component={Documents} />
-      <Route path="/documents/:id" component={ValidationResult} />
+      {/* Auth */}
       <Route path="/login" component={Login} />
-      <Route path="/audit-logs" component={AuditLogs} />
-      <Route path="/certificates" component={CertificateManager} />
-      <Route path="/compliance" component={ComplianceReports} />
-      <Route path="/eidas" component={EidasCompliance} />
-      <Route path="/blockchain" component={BlockchainExplorer} />
-      <Route path="/ai-assistant" component={AIAssistant} />
-      <Route path="/sign" component={SigningWorkflow} />
-      <Route path="/validate" component={ValidationWorkflow} />
-      <Route path="/history" component={DocumentHistory} />
-      <Route path="/config" component={ConfigManagement} />
-      <Route path="/keys" component={KeyPairGenerator} />
-      <Route path="/key-validator" component={KeyValidator} />
-      <Route path="/vault" component={ApplicationVault} />
-      <Route path="/api-keys" component={ApiKeys} />
+      <Route path="/unauthorized" component={Unauthorized} />
+      {/* Core — protected routes */}
+      <Route path="/"><ProtectedRoute permission={PERMISSIONS.DASHBOARD}><Dashboard /></ProtectedRoute></Route>
+      <Route path="/dashboard"><ProtectedRoute permission={PERMISSIONS.DASHBOARD}><Dashboard /></ProtectedRoute></Route>
+      <Route path="/documents"><ProtectedRoute permission={PERMISSIONS.DOCUMENT_HISTORY}><Documents /></ProtectedRoute></Route>
+      <Route path="/documents/:id"><ProtectedRoute permission={PERMISSIONS.DOCUMENT_HISTORY}><ValidationResult /></ProtectedRoute></Route>
+      <Route path="/audit-logs"><ProtectedRoute permission={PERMISSIONS.AUDIT_LOGS}><AuditLogs /></ProtectedRoute></Route>
+      <Route path="/certificates"><ProtectedRoute permission={PERMISSIONS.CERTIFICATES}><CertificateManager /></ProtectedRoute></Route>
+      <Route path="/compliance"><ProtectedRoute permission={PERMISSIONS.COMPLIANCE_REPORTS}><ComplianceReports /></ProtectedRoute></Route>
+      <Route path="/eidas"><ProtectedRoute permission={PERMISSIONS.EIDAS}><EidasCompliance /></ProtectedRoute></Route>
+      <Route path="/blockchain"><ProtectedRoute permission={PERMISSIONS.BLOCKCHAIN}><BlockchainExplorer /></ProtectedRoute></Route>
+      <Route path="/ai-assistant"><ProtectedRoute permission={PERMISSIONS.AI_ASSISTANT}><AIAssistant /></ProtectedRoute></Route>
+      <Route path="/sign"><ProtectedRoute permission={PERMISSIONS.SIGN_DOCUMENT}><SigningWorkflow /></ProtectedRoute></Route>
+      <Route path="/validate"><ProtectedRoute permission={PERMISSIONS.VALIDATE_SIGNATURE}><ValidationWorkflow /></ProtectedRoute></Route>
+      <Route path="/history"><ProtectedRoute permission={PERMISSIONS.DOCUMENT_HISTORY}><DocumentHistory /></ProtectedRoute></Route>
+      <Route path="/config"><ProtectedRoute permission={PERMISSIONS.CONFIG}><ConfigManagement /></ProtectedRoute></Route>
+      <Route path="/keys"><ProtectedRoute permission={PERMISSIONS.KEY_GENERATOR}><KeyPairGenerator /></ProtectedRoute></Route>
+      <Route path="/vault"><ProtectedRoute permission={PERMISSIONS.KEY_VAULT}><ApplicationVault /></ProtectedRoute></Route>
+      <Route path="/api-keys"><ProtectedRoute permission={PERMISSIONS.API_KEYS}><ApiKeys /></ProtectedRoute></Route>
       {/* Advanced Tier */}
-      <Route path="/advanced-signing" component={AdvancedSigning} />
-      <Route path="/bulk-signing" component={BulkSigning} />
-      <Route path="/csr-wizard" component={CSRWizard} />
-      <Route path="/cert-import" component={CertificateImport} />
-      <Route path="/internal-ca" component={InternalCA} />
-      <Route path="/workflows" component={MultiPartyWorkflow} />
-      <Route path="/webhooks" component={Webhooks} />
-      <Route path="/email-signing" component={EmailSigning} />
-      <Route path="/cert-renewal" component={CertificateRenewal} />
-      <Route path="/signature-policies" component={SignaturePolicy} />
-      <Route path="/staff-pki" component={StaffPKI} />
-      <Route path="/ca-key-access-log" component={CAKeyAccessLog} />
-      <Route path="/staff-certificates" component={StaffCertificates} />
-      <Route path="/signing-rules" component={SigningRules} />
-      <Route path="/sign-documents" component={UniversalDocumentSigning} />
-      <Route path="/error-log" component={ErrorLog} />
-      <Route path="/exchange-plugins" component={ExchangePlugins} />
-      <Route path="/playground" component={Playground} />
-      <Route path="/zoho-playground" component={ZohoPlayground} />
-      <Route path="/csr-generator" component={CSRGenerator} />
-      <Route path="/certificate-management" component={CertificateManagement} />
+      <Route path="/advanced-signing"><ProtectedRoute permission={PERMISSIONS.ADVANCED_SIGNING}><AdvancedSigning /></ProtectedRoute></Route>
+      <Route path="/bulk-signing"><ProtectedRoute permission={PERMISSIONS.BULK_SIGNING}><BulkSigning /></ProtectedRoute></Route>
+      <Route path="/csr-wizard"><ProtectedRoute permission={PERMISSIONS.CSR_WIZARD}><CSRWizard /></ProtectedRoute></Route>
+      <Route path="/cert-import"><ProtectedRoute permission={PERMISSIONS.CERT_IMPORT}><CertificateImport /></ProtectedRoute></Route>
+      <Route path="/internal-ca"><ProtectedRoute permission={PERMISSIONS.INTERNAL_CA}><InternalCA /></ProtectedRoute></Route>
+      <Route path="/workflows"><ProtectedRoute permission={PERMISSIONS.WORKFLOWS}><MultiPartyWorkflow /></ProtectedRoute></Route>
+      <Route path="/webhooks"><ProtectedRoute permission={PERMISSIONS.WEBHOOKS}><Webhooks /></ProtectedRoute></Route>
+      <Route path="/email-signing"><ProtectedRoute permission={PERMISSIONS.EMAIL_SIGNING}><EmailSigning /></ProtectedRoute></Route>
+      <Route path="/cert-renewal"><ProtectedRoute permission={PERMISSIONS.CERT_RENEWAL}><CertificateRenewal /></ProtectedRoute></Route>
+      <Route path="/signature-policies"><ProtectedRoute permission={PERMISSIONS.SIGNATURE_POLICIES}><SignaturePolicy /></ProtectedRoute></Route>
+      <Route path="/staff-pki"><ProtectedRoute permission={PERMISSIONS.STAFF_PKI}><StaffPKI /></ProtectedRoute></Route>
+      <Route path="/ca-key-access-log"><ProtectedRoute permission={PERMISSIONS.STAFF_PKI}><CAKeyAccessLog /></ProtectedRoute></Route>
+      <Route path="/staff-certificates"><ProtectedRoute permission={PERMISSIONS.STAFF_PKI}><StaffCertificates /></ProtectedRoute></Route>
+      <Route path="/signing-rules"><ProtectedRoute permission={PERMISSIONS.SIGNING_RULES}><SigningRules /></ProtectedRoute></Route>
+      <Route path="/sign-documents"><ProtectedRoute permission={PERMISSIONS.SIGN_DOCUMENT}><UniversalDocumentSigning /></ProtectedRoute></Route>
+      <Route path="/error-log"><ProtectedRoute permission={PERMISSIONS.SYSTEM_LOGS}><ErrorLog /></ProtectedRoute></Route>
+      <Route path="/exchange-plugins"><ProtectedRoute permission={PERMISSIONS.EXCHANGE_PLUGINS}><ExchangePlugins /></ProtectedRoute></Route>
+      <Route path="/playground"><ProtectedRoute permission={PERMISSIONS.PLAYGROUND}><Playground /></ProtectedRoute></Route>
+      <Route path="/zoho-playground"><ProtectedRoute permission={PERMISSIONS.PLAYGROUND}><ZohoPlayground /></ProtectedRoute></Route>
+      <Route path="/csr-generator"><ProtectedRoute permission={PERMISSIONS.CSR_WIZARD}><CSRGenerator /></ProtectedRoute></Route>
+      <Route path="/certificate-management"><ProtectedRoute permission={PERMISSIONS.CERT_IMPORT}><CertificateManagement /></ProtectedRoute></Route>
+      {/* Document Routing & Employee Directory */}
+      <Route path="/employee-directory"><ProtectedRoute permission={PERMISSIONS.EMPLOYEE_DIRECTORY}><EmployeeDirectory /></ProtectedRoute></Route>
+      <Route path="/inbox"><ProtectedRoute permission={PERMISSIONS.DOCUMENT_INBOX}><DocumentInbox /></ProtectedRoute></Route>
+      {/* Approval Workflow */}
+      <Route path="/approval-workflows"><ProtectedRoute permission={PERMISSIONS.APPROVAL_WORKFLOW}><ApprovalWorkflows /></ProtectedRoute></Route>
+      <Route path="/approval-workflows/create"><ProtectedRoute permission={PERMISSIONS.APPROVAL_WORKFLOW}><WorkflowCreate /></ProtectedRoute></Route>
+      <Route path="/approval/:id"><ProtectedRoute permission={PERMISSIONS.APPROVAL_WORKFLOW}><WorkflowApproval /></ProtectedRoute></Route>
       {/* WBS Pages */}
-      <Route path="/workflow-designer" component={WorkflowDesigner} />
-      <Route path="/doc-types" component={DocTypeRegistry} />
-      <Route path="/alert-config" component={AlertConfig} />
-      <Route path="/sla-dashboard" component={SlaDashboard} />
-      <Route path="/system-logs" component={SystemLogs} />
+      <Route path="/workflow-designer"><ProtectedRoute permission={PERMISSIONS.WORKFLOW_DESIGNER}><WorkflowDesigner /></ProtectedRoute></Route>
+      <Route path="/doc-types"><ProtectedRoute permission={PERMISSIONS.DOC_TYPES}><DocTypeRegistry /></ProtectedRoute></Route>
+      <Route path="/alert-config"><ProtectedRoute permission={PERMISSIONS.CONFIG}><AlertConfig /></ProtectedRoute></Route>
+      <Route path="/sla-dashboard"><ProtectedRoute permission={PERMISSIONS.SLA_DASHBOARD}><SlaDashboard /></ProtectedRoute></Route>
+      <Route path="/system-logs"><ProtectedRoute permission={PERMISSIONS.SYSTEM_LOGS}><SystemLogs /></ProtectedRoute></Route>
       {/* Admin */}
-      <Route path="/ca-provider" component={CAProviderSettings} />
-      <Route path="/admin/users" component={AdminUsers} />
+      <Route path="/ca-provider"><ProtectedRoute permission={PERMISSIONS.CA_PROVIDER}><CAProviderSettings /></ProtectedRoute></Route>
+      <Route path="/admin/users"><ProtectedRoute permission={PERMISSIONS.USER_MANAGEMENT}><AdminUsers /></ProtectedRoute></Route>
       <Route path="/404" component={NotFound} />
       <Route component={NotFound} />
     </Switch>

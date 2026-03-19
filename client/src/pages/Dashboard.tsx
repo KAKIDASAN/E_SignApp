@@ -9,7 +9,6 @@ import { HelpNode, HelpButton } from "@/components/HelpSystem";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import PendingDocumentsCard from "@/components/secureAccess/PendingDocumentsCard";
 import {
   FileText, CheckCircle2, XCircle, Clock, Shield, TrendingUp,
   ArrowRight, Upload, Search, FileSignature, Lock, BookOpen,
@@ -32,8 +31,6 @@ function StatusBadge({ status }: { status: string }) {
     warning:    { label: "Warning",    className: "bg-amber-50 text-amber-700 border-amber-200" },
     pending:    { label: "Pending",    className: "bg-slate-50 text-muted-foreground border-border" },
     validating: { label: "Validating", className: "bg-blue-50 text-blue-700 border-blue-200" },
-    pending_access: { label: "Pending Access", className: "bg-indigo-50 text-indigo-700 border-indigo-200" },
-    accessed:  { label: "Accessed",  className: "bg-emerald-50 text-emerald-700 border-emerald-200" },
     error:      { label: "Error",      className: "bg-red-50 text-red-600 border-red-200" },
   };
   const s = map[status] ?? map.pending;
@@ -202,9 +199,6 @@ export default function Dashboard() {
             </Card>
           </HelpNode>
         </div>
-
-        {/* ── Pending Documents (Private Key Gated) ── */}
-        <PendingDocumentsCard />
 
         {/* ── Charts + Right Column ── */}
         <div className="grid lg:grid-cols-3 gap-6">
@@ -406,7 +400,7 @@ export default function Dashboard() {
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="pt-0">
-                  {activeProvider ? (
+                  {activeProvider && activeProvider.info ? (
                     <div className="space-y-2">
                       <HelpNode
                         id="ca-name"

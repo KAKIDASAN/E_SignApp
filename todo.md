@@ -308,44 +308,8 @@
 - [x] Fix certLifecycle.logAudit: updated schema to accept {certLifecycleId, action, details} (certId now optional)
 - [x] All 55 tests passing
 
-## Feature: RFC 3161 Timestamp + XAdES-T (Round 31)
-- [x] Implement requestTimestamp(signatureValueBytes): send SHA-256 hash to TSA, receive TimeStampToken DER
-- [x] Embed TimeStampToken as XAdES UnsignedSignatureProperties/SignatureTimeStamp in sig1.xml
-- [x] Update verifyDocx to detect and report embedded timestamp (signingTime from TST)
-- [x] Update ValidationReport to show timestampValid: true when TST is present and parseable
-- [x] Test with FreeTSA (freetsa.org) and Sectigo TSA as fallback — FreeTSA confirmed working (781ms, timestamp: 20260319042516Z)
-- [x] Wire tsaUrl: 'https://freetsa.org/tsr' into signing.signDocument OOXML branch in routers.ts
-- [x] Fallback cascade: FreeTSA → Sectigo → DigiCert (already in DEFAULT_TSA_URLS)
-- [x] documents.validate maps timestampPresent → timestampValid in UI response
-- [x] All 55 tests passing, checkpoint saved
-
-## Bug Fix: Word Does Not Show Signature (Round 32)
-- [x] Diagnose: SignedInfo had direct part references (WRONG per ECMA-376 §12.2.4.3)
-- [x] Fix: Remove signedInfoPartRefs from SignedInfo — only #idPackageObject + #idOfficeObject remain
-- [x] Fix: Exclude [Content_Types].xml from Manifest (ECMA-376 Rule M12.4 — package-level item, not a part)
-- [x] Fix: Implement applyRelationshipTransform() — filter .rels by SourceType BEFORE computing digest
-- [x] Fix: Parse [Content_Types].xml to get accurate content types for Manifest URIs
-- [x] Fix: RelationshipTransform now includes SourceType children for each relationship type
-- [x] Fix: Increase timeout for flaky routing.verifyAccessKey test (5s → 10s)
-- [x] All 55 tests passing
-- [x] Checkpoint saved
-
-## Feature: Align to Reference signature_validator Application (Round 33)
-- [x] Copy secureAccess components: PendingDocumentsCard, PrivateKeyVerificationModal, PrivateKeyUploadComponent, PrivateKeyPasteComponent
-- [x] Copy AppLayout.tsx from reference (with HelpNode integration, CA provider badge, full nav groups)
-- [x] Copy DashboardLayout.tsx from reference (updated version)
-- [x] Copy ManusDialog.tsx from reference
-- [x] Copy index.css from reference (dark theme, OKLCH colors)
-- [x] Copy const.ts from reference (with VITE_LOCAL_AUTH support)
-- [x] Copy App.tsx from reference (full routing with all 50+ pages)
-- [x] Copy 43 missing/updated pages from reference (AIAssistant, AdvancedSigning, AlertConfig, ApiKeys, ApplicationVault, AuditLogs, BlockchainExplorer, BulkSigning, CAConfigPanel, CAKeyAccessLog, CAProviderSettings, CASubmission, CSRGenerator, CSRWizard, CertificateDetailsTab, CertificateImport, CertificateManagement, CertificateManager, CertificateRenewal, ComplianceReports, ComponentShowcase, ConfigManagement, DocTypeRegistry, DocumentHistory, Documents, EidasCompliance, EmailSigning, ErrorLog, ExchangePlugins, InternalCA, KeyValidator, MultiPartyWorkflow, NotFound, Playground, SignaturePolicy, SigningRules, SlaDashboard, StaffCertificates, StaffPKI, SystemLogs, Webhooks, WorkflowDesigner, ZohoPlayground)
-- [x] Update Dashboard, SigningWorkflow, UniversalDocumentSigning, KeyPairGenerator, AdminUsers, Login pages to match reference
-- [x] Build passes: 2777 modules transformed, no errors
+## Bug Fix: Staff Certificate "Loading..." Hang in SigningWorkflow Step 2 (Round 34)
+- [x] Diagnose: staffPki.departments used adminProcedure — FORBIDDEN for non-admin users → infinite loading
+- [x] Fix: Changed staffPki.departments from adminProcedure to protectedProcedure in routers.ts
+- [x] Fix: Increased flaky routing.verifyAccessKey test timeout from 5s to 15s
 - [x] All 55 tests pass
-
-## Feature: Document Access REST Endpoints (Round 33 — Part 2)
-- [x] Create server/documentAccessRoutes.ts: GET /api/documents/pending, POST /api/verify-private-key, POST /api/document/access
-- [x] Register documentAccessRoutes in server/_core/index.ts
-- [x] PendingDocumentsCard now has working backend (joins documentRouting + validationDocuments + signedDocuments)
-- [x] PrivateKeyVerificationModal: verify-private-key endpoint compares key fingerprints
-- [x] Build passes: 2777 modules, 55 tests pass

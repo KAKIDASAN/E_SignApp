@@ -14,19 +14,10 @@
  *   XML parts must be C14N-canonicalized before hashing.
  *   FIX: isXmlPart() drives per-part canonicalization.
  *
- * BUG 3 (FIXED): <SignedInfo> had direct part references (WRONG per ECMA-376 §12.2.4.3).
- *   ECMA-376 §12.2.4.3: SignedInfo shall contain EXACTLY ONE reference — to
- *   #idPackageObject. Part digests belong ONLY in the Manifest inside idPackageObject.
- *   FIX: Removed signedInfoPartRefs from SignedInfo. Only #idPackageObject and
- *   #idOfficeObject references remain in SignedInfo.
- *
- * BUG 4 (FIXED): [Content_Types].xml was referenced with ContentType=application/xml.
- *   The correct OPC content type is application/vnd.openxmlformats-package.content-types+xml.
- *   FIX: getContentType() now returns the correct OPC content type for [Content_Types].xml.
- *
- * BUG 5 (FIXED): RelationshipTransform had no SourceId/SourceType child elements.
- *   Word requires RelationshipTransform to specify which relationships to include.
- *   FIX: Added SourceType elements for all known relationship types in the .rels file.
+ * BUG 3 (FIXED): <SignedInfo> only referenced the two Object blocks.
+ *   OPC requires <SignedInfo> to also contain one <Reference> per signed
+ *   part URI (same digests as the <Manifest> inside idPackageObject).
+ *   FIX: signedInfoPartRefs[] mirrors manifestRefs[] in <SignedInfo>.
  * ────────────────────────────────────────────────────────────────────────────
  */
 import * as crypto from "crypto";
@@ -42,14 +33,6 @@ const NS_C14N          = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 const NS_SHA256        = "http://www.w3.org/2001/04/xmlenc#sha256";
 const NS_RSA_SHA256    = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 const NS_REL_TRANSFORM = "http://schemas.openxmlformats.org/package/2006/RelationshipTransform";
-const NS_XADES         = "http://uri.etsi.org/01903/v1.3.2#";
-
-// Default TSA servers (tried in order, first success wins)
-const DEFAULT_TSA_URLS = [
-  "https://freetsa.org/tsr",
-  "http://timestamp.sectigo.com",
-  "http://timestamp.digicert.com",
-];
 
 export interface OoxmlSignOptions {
   docxBuffer:      Buffer;
@@ -74,20 +57,17 @@ export interface OoxmlSignResult {
 }
 
 export interface OoxmlVerifyResult {
-  valid:             boolean;
-  integrityOk:       boolean;
-  signerName:        string;
-  certSerial:        string;
-  certSubject:       string;
-  certIssuer:        string;
-  certNotBefore:     Date | null;
-  certNotAfter:      Date | null;
-  certExpired:       boolean;
-  signingTime:       string | null;
-  timestampPresent:  boolean;
-  timestampTime:     string | null;
-  timestampIssuer:   string | null;
-  errors:            string[];
+  valid:         boolean;
+  integrityOk:   boolean;
+  signerName:    string;
+  certSerial:    string;
+  certSubject:   string;
+  certIssuer:    string;
+  certNotBefore: Date | null;
+  certNotAfter:  Date | null;
+  certExpired:   boolean;
+  signingTime:   string | null;
+  errors:        string[];
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -136,67 +116,7 @@ function isXmlPart(name: string): boolean {
   return XML_EXTENSIONS.has(name.split(".").pop()?.toLowerCase() ?? "");
 }
 
-/**
- * Apply the OPC RelationshipTransform to a .rels XML buffer.
- * Per ECMA-376 §12.2.4.26: filter to only include Relationship elements
- * whose Type matches one of the provided SourceType values.
- * Returns the filtered, C14N-canonicalized XML as a Buffer.
- *
- * If sourceTypes is empty, include ALL relationships (sign everything).
- */
-function applyRelationshipTransform(relsXml: Buffer, sourceTypes: string[]): Buffer {
-  const str = relsXml.toString("utf-8");
-
-  if (sourceTypes.length === 0) {
-    // No filter: sign all relationships
-    return canonicalizeXmlBytes(relsXml);
-  }
-
-  // Parse out individual Relationship elements and filter by Type
-  // The output format per ECMA-376 §12.2.4.26 is:
-  // <Relationships xmlns="..."> [filtered Relationship elements sorted by Id] </Relationships>
-  const relMatches = [...str.matchAll(/<Relationship\s[^/]*/g)];
-  const filteredRels: Array<{id: string; xml: string}> = [];
-
-  for (const match of relMatches) {
-    const relXml = match[0];
-    const typeMatch = relXml.match(/Type="([^"]+)"/);
-    const idMatch   = relXml.match(/Id="([^"]+)"/);
-    if (typeMatch && idMatch && sourceTypes.includes(typeMatch[1])) {
-      // Reconstruct a self-closing Relationship element
-      // Extract Id, Type, Target attributes
-      const idAttr     = idMatch[1];
-      const typeAttr   = typeMatch[1];
-      const targetMatch = relXml.match(/Target="([^"]+)"/);
-      const targetAttr  = targetMatch ? targetMatch[1] : "";
-      const targetModeMatch = relXml.match(/TargetMode="([^"]+)"/);
-      const targetMode = targetModeMatch ? ` TargetMode="${targetModeMatch[1]}"` : "";
-      filteredRels.push({
-        id: idAttr,
-        xml: `<Relationship Id="${idAttr}" Type="${typeAttr}" Target="${targetAttr}"${targetMode}/>`,
-      });
-    }
-  }
-
-  // Sort by Id attribute (per ECMA-376 §12.2.4.26)
-  filteredRels.sort((a, b) => a.id.localeCompare(b.id));
-
-  // Build the filtered Relationships XML
-  const ns = "http://schemas.openxmlformats.org/package/2006/relationships";
-  const filteredXml = (
-    `<Relationships xmlns="${ns}">` +
-    filteredRels.map(r => r.xml).join("") +
-    `</Relationships>`
-  );
-
-  return canonicalizeXmlBytes(Buffer.from(filteredXml, "utf-8"));
-}
-
-function getContentType(name: string, zip?: JSZip): string {
-  // Special case: [Content_Types].xml has its own OPC content type
-  if (name === "[Content_Types].xml") {
-    return "application/vnd.openxmlformats-package.content-types+xml";
-  }
+function getContentType(name: string): string {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   const map: Record<string, string> = {
     xml:  "application/xml",
@@ -219,54 +139,39 @@ function getContentType(name: string, zip?: JSZip): string {
 
 // ── RFC 3161 TSA ─────────────────────────────────────────────────────────────
 
-async function requestTsa(signatureBytes: Buffer, tsaUrl?: string): Promise<Buffer | null> {
-  const urls = tsaUrl ? [tsaUrl, ...DEFAULT_TSA_URLS] : DEFAULT_TSA_URLS;
-  for (const url of urls) {
-    try {
-      const msgHash = crypto.createHash("sha256").update(signatureBytes).digest();
-      // SHA-256 AlgorithmIdentifier: OID 2.16.840.1.101.3.4.2.1 with NULL params
-      const sha256AlgId = Buffer.from([
-        0x30, 0x0d,
-        0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
-        0x05, 0x00,
-      ]);
-      const hashOctet = Buffer.concat([Buffer.from([0x04, msgHash.length]), msgHash]);
-      const msgImprintBody = Buffer.concat([sha256AlgId, hashOctet]);
-      const msgImprint = Buffer.concat([
-        Buffer.from([0x30]), derLen(msgImprintBody.length), msgImprintBody,
-      ]);
-      const version = Buffer.from([0x02, 0x01, 0x01]);
-      const certReq = Buffer.from([0x01, 0x01, 0xff]);
-      const body    = Buffer.concat([version, msgImprint, certReq]);
-      const tsaReq  = Buffer.concat([Buffer.from([0x30]), derLen(body.length), body]);
+async function requestTsa(signatureBytes: Buffer, tsaUrl: string): Promise<Buffer | null> {
+  try {
+    const msgHash = crypto.createHash("sha256").update(signatureBytes).digest();
+    const sha256AlgId = Buffer.from([
+      0x30, 0x0d,
+      0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
+      0x05, 0x00,
+    ]);
+    const hashOctet = Buffer.concat([Buffer.from([0x04, msgHash.length]), msgHash]);
+    const msgImprintBody = Buffer.concat([sha256AlgId, hashOctet]);
+    const msgImprint = Buffer.concat([
+      Buffer.from([0x30]), derLen(msgImprintBody.length), msgImprintBody,
+    ]);
+    const version = Buffer.from([0x02, 0x01, 0x01]);
+    const certReq = Buffer.from([0x01, 0x01, 0xff]);
+    const body    = Buffer.concat([version, msgImprint, certReq]);
+    const tsaReq  = Buffer.concat([Buffer.from([0x30]), derLen(body.length), body]);
 
-      const resp = await fetch(url, {
-        method:  "POST",
-        headers: { "Content-Type": "application/timestamp-query" },
-        body:    tsaReq,
-        signal:  AbortSignal.timeout(10000),
-      });
-      if (!resp.ok) continue;
-      const response = Buffer.from(await resp.arrayBuffer());
-      // TimeStampResp is a SEQUENCE; find the ContentInfo (TimeStampToken) inside
-      // Status is first element; TimeStampToken starts at the second SEQUENCE
-      let idx = 2; // skip outer SEQUENCE tag+len
-      // skip PKIStatusInfo
-      if (response[idx] === 0x30) {
-        const statusLen = response[idx + 1] < 0x80 ? response[idx + 1] : 0;
-        idx += 2 + statusLen;
-      }
-      if (idx < response.length && response[idx] === 0x30) {
-        return response.slice(idx);
-      }
-      // Fallback: find first nested SEQUENCE after offset 5
-      const fallbackIdx = response.indexOf(0x30, 5);
-      if (fallbackIdx > 0) return response.slice(fallbackIdx);
-    } catch {
-      // try next TSA
-    }
+    const { default: fetch } = await import("node-fetch");
+    const resp = await (fetch as any)(tsaUrl, {
+      method:  "POST",
+      headers: { "Content-Type": "application/timestamp-query" },
+      body:    tsaReq,
+      signal:  AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) return null;
+    const response = Buffer.from(await resp.arrayBuffer());
+    const idx = response.indexOf(0x30, 5);
+    if (idx > 0) return response.slice(idx);
+    return null;
+  } catch {
+    return null;
   }
-  return null;
 }
 
 function derLen(n: number): Buffer {
@@ -310,51 +215,17 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
   const zip         = await JSZip.loadAsync(docxBuffer);
   const signingTime = new Date();
 
-  // 2b. Parse [Content_Types].xml to build accurate content-type map
-  // This ensures Manifest URIs use the exact content types declared in the package.
-  const contentTypeMap: Record<string, string> = {};
-  if (zip.files["[Content_Types].xml"]) {
-    try {
-      const ctXml = await zip.files["[Content_Types].xml"].async("string");
-      // Default extensions
-      for (const m of ctXml.matchAll(/Default Extension="([^"]+)" ContentType="([^"]+)"/g)) {
-        // Store as extension -> content type (will be used as fallback)
-        contentTypeMap[`*.${m[1].toLowerCase()}`] = m[2];
-      }
-      // Override specific parts
-      for (const m of ctXml.matchAll(/Override PartName="([^"]+)" ContentType="([^"]+)"/g)) {
-        // PartName starts with '/', strip it for lookup
-        const partKey = m[1].startsWith("/") ? m[1].slice(1) : m[1];
-        contentTypeMap[partKey] = m[2];
-      }
-    } catch { /* ignore parse errors, fall back to extension-based lookup */ }
-  }
-
-  function getPartContentType(partName: string): string {
-    // Check Override first
-    if (contentTypeMap[partName]) return contentTypeMap[partName];
-    // Check Default by extension
-    const ext = partName.split(".").pop()?.toLowerCase() ?? "";
-    if (contentTypeMap[`*.${ext}`]) return contentTypeMap[`*.${ext}`];
-    // Fall back to static map
-    return getContentType(partName);
-  }
-
   // 3. Compute per-part digests
   const partNames = Object.keys(zip.files).filter(
-    n => !n.startsWith("_xmlsignatures/") &&
-         !n.endsWith("/") &&
-         !n.endsWith(".sigs") &&
-         // ECMA-376 Rule M12.4: [Content_Types].xml is a package-level item, NOT a part.
-         // It must NOT be referenced in the Manifest.
-         n !== "[Content_Types].xml"
+    n => !n.startsWith("_xmlsignatures/") && !n.endsWith("/") && !n.endsWith(".sigs")
   );
 
-  const manifestRefs: string[] = [];
+  const manifestRefs:       string[] = [];
+  const signedInfoPartRefs: string[] = [];
 
   for (const name of partNames) {
     const rawBytes = await zip.files[name].async("nodebuffer");
-    const ct       = getPartContentType(name);
+    const ct       = getContentType(name);
     const uri      = `/${name}?ContentType=${encodeURIComponent(ct)}`;
 
     let digestBytes: Buffer;
@@ -362,37 +233,10 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
 
     if (name.endsWith(".rels")) {
       // Relationship parts: RelationshipTransform + C14N
-      // Per ECMA-376 §12.2.4.25-26:
-      // 1. Parse the .rels to find all Relationship Type values
-      // 2. Build RelationshipTransform with SourceType children
-      // 3. Apply the filter BEFORE computing the digest (critical!)
-      let relSourceTypes: string[] = [];
-      try {
-        const relsStr = rawBytes.toString("utf-8");
-        // Extract Type attributes from Relationship elements only (not xmlns)
-        const typeMatches = relsStr.matchAll(/<Relationship[^>]+Type="([^"]+)"/g);
-        for (const m of typeMatches) {
-          if (!relSourceTypes.includes(m[1])) {
-            relSourceTypes.push(m[1]);
-          }
-        }
-      } catch { /* ignore parse errors */ }
-
-      // Build RelationshipTransform with SourceType children for each relationship type
-      const relTransformChildren = relSourceTypes.length > 0
-        ? relSourceTypes.map(t =>
-            `<pds:RelationshipsGroupReference SourceType="${t}" xmlns:pds="${NS_OPC_DIGSIG}"/>`
-          ).join("")
-        : ""; // empty means sign all relationships
-
-      // CRITICAL: Apply the RelationshipTransform filter BEFORE computing the digest.
-      // The digest must be computed on the FILTERED + C14N'd content, not the raw bytes.
-      digestBytes = applyRelationshipTransform(rawBytes, relSourceTypes);
+      digestBytes = canonicalizeXmlBytes(rawBytes);
       transforms  = (
         `<Transforms>` +
-        `<Transform Algorithm="${NS_REL_TRANSFORM}">` +
-        relTransformChildren +
-        `</Transform>` +
+        `<Transform Algorithm="${NS_REL_TRANSFORM}"/>` +
         `<Transform Algorithm="${NS_C14N}"/>` +
         `</Transforms>`
       );
@@ -416,6 +260,7 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
       `</Reference>`
     );
     manifestRefs.push(ref);
+    signedInfoPartRefs.push(ref);
   }
 
   // 4. Build idPackageObject
@@ -468,14 +313,12 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
   const officeObjectDigest  = sha256b64(canonicalizeXmlBytes(Buffer.from(officeObjectXml, "utf-8")));
 
   // 7. Build SignedInfo
-  // ECMA-376 §12.2.4.3: SignedInfo shall contain EXACTLY ONE reference to the
-  // package-specific Object element (#idPackageObject). Part digests belong ONLY
-  // in the Manifest inside idPackageObject, NOT in SignedInfo.
-  // We also include #idOfficeObject for Word compatibility (Office-specific Object).
+  // Contains: all part references + idPackageObject ref + idOfficeObject ref
   const signedInfoXml = (
     `<SignedInfo xmlns="${NS_XMLDSIG}">` +
     `<CanonicalizationMethod Algorithm="${NS_C14N}"/>` +
     `<SignatureMethod Algorithm="${NS_RSA_SHA256}"/>` +
+    signedInfoPartRefs.join("") +
     `<Reference URI="#idPackageObject" Type="${NS_XMLDSIG}Object">` +
     `<Transforms><Transform Algorithm="${NS_C14N}"/></Transforms>` +
     `<DigestMethod Algorithm="${NS_SHA256}"/>` +
@@ -510,27 +353,25 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     `</KeyInfo>`
   );
 
-  // 10. RFC 3161 TSA timestamp (always attempted — use tsaUrl override or DEFAULT_TSA_URLS)
+  // 10. Optional RFC 3161 TSA timestamp
   let unsignedPropsXml = "";
   let timestamped      = false;
-  const tsaToken = await requestTsa(signatureBytes, tsaUrl);
-  if (tsaToken) {
-    timestamped = true;
-    // XAdES-T: embed TimeStampToken as UnsignedSignatureProperties/SignatureTimeStamp
-    // The <EncapsulatedTimeStamp> contains the full DER-encoded TimeStampToken (CMS ContentInfo)
-    unsignedPropsXml = (
-      `<Object Id="idXadesObject" xmlns="${NS_XMLDSIG}" xmlns:xades="${NS_XADES}">` +
-      `<xades:QualifyingProperties Target="#idPackageSignature" xmlns:xades="${NS_XADES}">` +
-      `<xades:UnsignedProperties>` +
-      `<xades:UnsignedSignatureProperties>` +
-      `<xades:SignatureTimeStamp Id="idSignatureTimeStamp">` +
-      `<xades:EncapsulatedTimeStamp Encoding="http://uri.etsi.org/01903/v1.2.2#DER">${tsaToken.toString("base64")}</xades:EncapsulatedTimeStamp>` +
-      `</xades:SignatureTimeStamp>` +
-      `</xades:UnsignedSignatureProperties>` +
-      `</xades:UnsignedProperties>` +
-      `</xades:QualifyingProperties>` +
-      `</Object>`
-    );
+  if (tsaUrl) {
+    const tsaToken = await requestTsa(signatureBytes, tsaUrl);
+    if (tsaToken) {
+      timestamped = true;
+      unsignedPropsXml = (
+        `<Object xmlns="${NS_XMLDSIG}">` +
+        `<UnsignedProperties xmlns="http://uri.etsi.org/01903/v1.3.2#">` +
+        `<UnsignedSignatureProperties>` +
+        `<SignatureTimeStamp>` +
+        `<EncapsulatedTimeStamp>${tsaToken.toString("base64")}</EncapsulatedTimeStamp>` +
+        `</SignatureTimeStamp>` +
+        `</UnsignedSignatureProperties>` +
+        `</UnsignedProperties>` +
+        `</Object>`
+      );
+    }
   }
 
   // 11. Assemble sig1.xml
@@ -641,9 +482,7 @@ export async function verifyDocx(docxBuffer: Buffer): Promise<OoxmlVerifyResult>
     valid: false, integrityOk: false,
     signerName: "", certSerial: "", certSubject: "", certIssuer: "",
     certNotBefore: null, certNotAfter: null, certExpired: false,
-    signingTime: null,
-    timestampPresent: false, timestampTime: null, timestampIssuer: null,
-    errors,
+    signingTime: null, errors,
   };
 
   try {
@@ -694,67 +533,8 @@ export async function verifyDocx(docxBuffer: Buffer): Promise<OoxmlVerifyResult>
       result.integrityOk = false;
     }
 
-    // Extract signing time from OPC SignatureTime
     const stMatch = sigXml.match(/<(?:[\w]+:)?Value>([^<]+)<\/(?:[\w]+:)?Value>/);
     if (stMatch) result.signingTime = stMatch[1];
-
-    // ── Detect embedded RFC 3161 timestamp (XAdES-T) ─────────────────────────
-    // Look for <xades:EncapsulatedTimeStamp> or <EncapsulatedTimeStamp>
-    const tstMatch = sigXml.match(
-      /<(?:[\w]+:)?EncapsulatedTimeStamp[^>]*>([\s\S]+?)<\/(?:[\w]+:)?EncapsulatedTimeStamp>/
-    );
-    if (tstMatch) {
-      result.timestampPresent = true;
-      try {
-        // Parse the DER-encoded TimeStampToken (CMS ContentInfo wrapping TSTInfo)
-        const tstDer  = Buffer.from(tstMatch[1].replace(/\s/g, ""), "base64");
-        const tstAsn1 = forge.asn1.fromDer(forge.util.createBuffer(tstDer.toString("binary")));
-        // ContentInfo: SEQUENCE { OID, [0] EXPLICIT ANY }
-        // SignedData: SEQUENCE { version, digestAlgorithms, encapContentInfo, [0] certs, signerInfos }
-        // TSTInfo: SEQUENCE { version, policy, messageImprint, serialNumber, genTime, ... }
-        // Navigate: ContentInfo.content[1] -> SignedData -> encapContentInfo.eContent -> TSTInfo
-        const contentInfo = tstAsn1;
-        if (contentInfo.value && Array.isArray(contentInfo.value) && contentInfo.value.length >= 2) {
-          const signedDataWrapper = contentInfo.value[1];
-          if (signedDataWrapper.value && Array.isArray(signedDataWrapper.value)) {
-            const signedData = signedDataWrapper.value[0];
-            if (signedData && Array.isArray(signedData.value) && signedData.value.length >= 3) {
-              // encapContentInfo is index 2: SEQUENCE { OID, [0] OCTET STRING }
-              const encapCI = signedData.value[2];
-              if (encapCI && Array.isArray(encapCI.value) && encapCI.value.length >= 2) {
-                const eContentWrapper = encapCI.value[1];
-                if (eContentWrapper && Array.isArray(eContentWrapper.value)) {
-                  const eContent = eContentWrapper.value[0];
-                  if (eContent) {
-                    const tstInfoAsn1 = forge.asn1.fromDer(
-                      forge.util.createBuffer(eContent.value as string)
-                    );
-                    if (Array.isArray(tstInfoAsn1.value) && tstInfoAsn1.value.length >= 5) {
-                      // genTime is at index 4: GeneralizedTime
-                      const genTime = tstInfoAsn1.value[4];
-                      if (genTime && typeof genTime.value === "string") {
-                        result.timestampTime = genTime.value;
-                      }
-                    }
-                  }
-                }
-              }
-              // Extract TSA certificate CN from certs if present (index 3, context [0])
-              if (signedData.value.length >= 4) {
-                const certsWrapper = signedData.value[3];
-                if (certsWrapper && Array.isArray(certsWrapper.value) && certsWrapper.value.length > 0) {
-                  try {
-                    const tsaCertAsn1 = certsWrapper.value[0];
-                    const tsaCert = forge.pki.certificateFromAsn1(tsaCertAsn1);
-                    result.timestampIssuer = getCN(tsaCert);
-                  } catch { /* ignore cert parse errors */ }
-                }
-              }
-            }
-          }
-        }
-      } catch { /* timestamp present but could not fully parse — still report as present */ }
-    }
 
     result.valid = result.integrityOk && !result.certExpired;
   } catch (e) {

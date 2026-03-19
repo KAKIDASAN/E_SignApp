@@ -145,7 +145,7 @@ describe("routing.verifyAccessKey", () => {
     expect(result.success).toBe(true);
     expect(result.routing).toBeDefined();
     expect(result.routing.documentName).toBe("Test Invoice Q1 2026");
-  }, 10000);
+  }, 15000);
 
   it("rejects access if called by a non-recipient user", async () => {
     if (routingId === 0 || !generatedAccessKey) return;

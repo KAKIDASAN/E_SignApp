@@ -1198,7 +1198,6 @@ export const appRouter = router({
             p12Password: 'ooxml-temp',
             commitmentType: input.reason ?? 'Approved this document',
             signerName,
-            tsaUrl: 'https://freetsa.org/tsr', // RFC 3161 timestamp (AdES-T level)
           });
 
           // Upload the OOXML-signed .docx (not the original fileBuffer)
@@ -2114,7 +2113,7 @@ export const appRouter = router({
       return getStaffMemberStats();
     }),
     // ── Departments list ───────────────────────────────────────────────────
-    departments: adminProcedure.query(async () => {
+    departments: protectedProcedure.query(async () => {
       const { getStaffDepartments } = await import('./db.js');
       return getStaffDepartments();
     }),
