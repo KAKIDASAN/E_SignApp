@@ -306,7 +306,7 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     signerLocation   = "",
   } = opts;
 
-  // 1. Load P12
+  // ── STEP 1: Load P12 and extract certificate chain ──────────────────────────
   const p12Der  = forge.util.createBuffer(p12Buffer.toString("binary"));
   const p12Asn1 = forge.asn1.fromDer(p12Der);
   const p12     = forge.pkcs12.pkcs12FromAsn1(p12Asn1, p12Password);
@@ -321,40 +321,138 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
 
   const certificate = certBag.cert;
   const privateKey  = keyBag.key as forge.pki.rsa.PrivateKey;
+
+  // Build full chain: all certs from P12, deduplicated, user cert first
   const allCertBags = certBags[forge.pki.oids.certBag] ?? [];
-  const certChain   = allCertBags.map(b => b.cert!).filter(Boolean);
+  const allCerts    = allCertBags.map(b => b.cert!).filter(Boolean);
+
+  // Sort: user cert first (the one whose public key matches the private key),
+  // then intermediates, then root (self-signed)
+  const userCertSerial = certificate.serialNumber;
+  const certChain: forge.pki.Certificate[] = [];
+  // 1. User cert
+  certChain.push(certificate);
+  // 2. Intermediates (not self-signed, not the user cert)
+  for (const c of allCerts) {
+    if (c.serialNumber === userCertSerial) continue;
+    const isSelfSigned = c.subject.hash === c.issuer.hash;
+    if (!isSelfSigned) certChain.push(c);
+  }
+  // 3. Root (self-signed)
+  for (const c of allCerts) {
+    if (c.serialNumber === userCertSerial) continue;
+    const isSelfSigned = c.subject.hash === c.issuer.hash;
+    if (isSelfSigned) certChain.push(c);
+  }
+  // Ensure at least the user cert is present
   if (certChain.length === 0) certChain.push(certificate);
 
-  // 2. Open DOCX as ZIP
-  const zip         = await JSZip.loadAsync(docxBuffer);
   const signingTime = new Date();
 
-  // 2b. Remove Compatibility Mode markers from word/settings.xml
-  //     Word shows "Compatibility Mode" when w:compat/w:compatSetting nodes are present.
-  //     Stripping them forces Word to open the document in full OOXML mode and show the Signatures pane.
+  // ── STEP 2: Open DOCX and apply ALL pre-sign ZIP mutations ──────────────────
+  //
+  // CRITICAL: ALL modifications to the ZIP must happen BEFORE computing part
+  // digests. If any part is modified after the Manifest digests are computed,
+  // Word will report "content modified" because the digests won't match.
+  //
+  // Correct order:
+  //   a) Strip compat mode from word/settings.xml
+  //   b) Add digital-signature/origin to _rels/.rels
+  //   c) Add content types for sig parts to [Content_Types].xml
+  //   d) Add _xmlsignatures/origin.sigs (empty)
+  //   e) Add _xmlsignatures/_rels/.rels
+  //   THEN compute digests
+  //   THEN sign
+  //   THEN add sig1.xml (NOT covered by Manifest — it's in _xmlsignatures/)
+  //   NO MORE ZIP CHANGES AFTER SIGNING
+
+  const zip = await JSZip.loadAsync(docxBuffer);
+
+  // 2a. Strip Compatibility Mode from word/settings.xml
+  //     This forces Word to open in full OOXML mode and show the Signatures pane.
   const settingsFile = zip.files["word/settings.xml"];
   if (settingsFile) {
     try {
       const settingsXml = (await settingsFile.async("string")) as string;
       const stripped = settingsXml
         .replace(/<w:compat[\s\S]*?<\/w:compat>/gi, "")
-        .replace(/<w:compatSetting[^/]*/gi, "")
         .replace(/<w:compatSetting[^>]*\/>/gi, "");
       zip.file("word/settings.xml", stripped);
     } catch {
-      // Non-fatal — proceed with original settings
+      // Non-fatal
     }
   }
 
-  // 3. Parse [Content_Types].xml to get accurate content types
-  let ctMap = new Map<string, string>();
-  if (zip.files["[Content_Types].xml"]) {
-    const ctXml = await zip.files["[Content_Types].xml"].async("string");
-    ctMap = parseContentTypes(ctXml);
+  // 2b. Add digital-signature/origin relationship to _rels/.rels
+  const originRelType = "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/origin";
+  let rootRels = "";
+  if (zip.files["_rels/.rels"]) {
+    rootRels = await zip.files["_rels/.rels"].async("string");
+  }
+  if (!rootRels.includes(originRelType)) {
+    const originRel = (
+      `<Relationship Id="rIdSigOrigin" ` +
+      `Type="${originRelType}" ` +
+      `Target="/_xmlsignatures/origin.sigs"/>`
+    );
+    rootRels = rootRels.includes("</Relationships>")
+      ? rootRels.replace("</Relationships>", `${originRel}</Relationships>`)
+      : (
+        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+        `<Relationships xmlns="${NS_OPC_REL}">` +
+        originRel +
+        `</Relationships>`
+      );
+    zip.file("_rels/.rels", rootRels);
   }
 
-  // 4. Compute per-part digests for the Manifest
-  //    EXCLUDE: [Content_Types].xml (Rule M12.4), _xmlsignatures/*, directories
+  // 2c. Add content types for signature parts to [Content_Types].xml
+  const sigCt    = "application/vnd.openxmlformats-package.digital-signature-xmlsignature+xml";
+  const originCt = "application/vnd.openxmlformats-package.digital-signature-origin";
+  let contentTypes = "";
+  if (zip.files["[Content_Types].xml"]) {
+    contentTypes = await zip.files["[Content_Types].xml"].async("string");
+  }
+  if (!contentTypes.includes(sigCt)) {
+    contentTypes = contentTypes.replace(
+      "</Types>",
+      `<Override PartName="/_xmlsignatures/sig1.xml" ContentType="${sigCt}"/></Types>`
+    );
+  }
+  if (!contentTypes.includes(originCt)) {
+    contentTypes = contentTypes.replace(
+      "</Types>",
+      `<Override PartName="/_xmlsignatures/origin.sigs" ContentType="${originCt}"/></Types>`
+    );
+  }
+  zip.file("[Content_Types].xml", contentTypes);
+
+  // 2d. Add _xmlsignatures/origin.sigs (empty — required by OPC spec)
+  zip.file("_xmlsignatures/origin.sigs", "");
+
+  // 2e. Add _xmlsignatures/_rels/.rels (relationship from origin.sigs to sig1.xml)
+  const originRelsXml = (
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="${NS_OPC_REL}">` +
+    `<Relationship Id="rId1" ` +
+    `Type="http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/signature" ` +
+    `Target="sig1.xml"/>` +
+    `</Relationships>`
+  );
+  zip.file("_xmlsignatures/_rels/.rels", originRelsXml);
+
+  // ── STEP 3: Parse [Content_Types].xml (now includes sig content types) ───────
+  let ctMap = new Map<string, string>();
+  const ctXml = await zip.files["[Content_Types].xml"].async("string");
+  ctMap = parseContentTypes(ctXml);
+
+  // ── STEP 4: Compute per-part digests for the Manifest ────────────────────────
+  //
+  // EXCLUDE: [Content_Types].xml (Rule M12.4), _xmlsignatures/*, directories
+  // NOTE: _xmlsignatures/origin.sigs and _xmlsignatures/_rels/.rels are
+  // excluded because they are in _xmlsignatures/. sig1.xml is also excluded.
+  // The _rels/.rels IS included (with RelationshipTransform applied to strip
+  // the digital-signature/origin relationship that was just added).
   const partNames = Object.keys(zip.files).filter(
     n => !n.startsWith("_xmlsignatures/") &&
          !n.endsWith("/") &&
@@ -374,7 +472,8 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
 
     if (name.endsWith(".rels")) {
       // Relationship parts: RelationshipTransform + C14N
-      // Apply RelationshipTransform: filter relationships by SourceType
+      // The RelationshipTransform strips digital-signature relationships so
+      // the signature doesn't cover its own relationship entry.
       const filteredRels = applyRelationshipTransform(rawBytes.toString("utf-8"));
       digestBytes = canonicalizeXmlBytes(Buffer.from(filteredRels, "utf-8"));
       transforms  = (
@@ -404,8 +503,7 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     );
   }
 
-  // 5. Build idPackageObject
-  //    Contains: Manifest (part digests) + SignatureProperties (signing time)
+  // ── STEP 5: Build idPackageObject ────────────────────────────────────────────
   const manifestXml = `<Manifest xmlns="${NS_XMLDSIG}">${manifestRefs.join("")}</Manifest>`;
   const sigPropsXml = (
     `<SignatureProperties xmlns="${NS_XMLDSIG}" Id="id-signature-time-${signingTime.getTime()}">` +
@@ -423,8 +521,7 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     `</Object>`
   );
 
-  // 6. Build idOfficeObject
-  //    Contains: SignatureInfoV1 with Office-specific metadata
+  // ── STEP 6: Build idOfficeObject ─────────────────────────────────────────────
   const officeObjectXml = (
     `<Object Id="idOfficeObject" xmlns="${NS_XMLDSIG}">` +
     `<SignatureProperties>` +
@@ -459,19 +556,14 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     `</Object>`
   );
 
-  // 7. Build XAdES QualifyingProperties Object
-  //    This is what Word uses to display the signature in the Signatures pane
-  //    Contains: SignedProperties with signing time, certificate digest, policy
+  // ── STEP 7: Build XAdES QualifyingProperties Object ──────────────────────────
   const certDerForDigest = Buffer.from(
     forge.asn1.toDer(forge.pki.certificateToAsn1(certificate)).getBytes(), "binary"
   );
   const certDigest = sha256b64(certDerForDigest);
-
-  // Build issuer DN and serial for XAdES IssuerSerial
-  const issuerDN = formatDN(certificate.issuer.attributes);
-  const serialHex = certificate.serialNumber;
-  // Convert hex serial to decimal
-  const serialDec = BigInt("0x" + serialHex).toString(10);
+  const issuerDN   = formatDN(certificate.issuer.attributes);
+  const serialHex  = certificate.serialNumber;
+  const serialDec  = BigInt("0x" + serialHex).toString(10);
 
   const xadesObjectXml = (
     `<Object xmlns="${NS_XMLDSIG}">` +
@@ -520,14 +612,12 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     `</Object>`
   );
 
-  // 8. Compute Object digests (C14N before hashing)
-  const packageObjectDigest  = sha256b64(canonicalizeXmlBytes(Buffer.from(packageObjectXml, "utf-8")));
-  const officeObjectDigest   = sha256b64(canonicalizeXmlBytes(Buffer.from(officeObjectXml, "utf-8")));
-  const xadesObjectDigest    = sha256b64(canonicalizeXmlBytes(Buffer.from(xadesObjectXml, "utf-8")));
+  // ── STEP 8: Compute Object digests (C14N before hashing) ─────────────────────
+  const packageObjectDigest = sha256b64(canonicalizeXmlBytes(Buffer.from(packageObjectXml, "utf-8")));
+  const officeObjectDigest  = sha256b64(canonicalizeXmlBytes(Buffer.from(officeObjectXml, "utf-8")));
+  const xadesObjectDigest   = sha256b64(canonicalizeXmlBytes(Buffer.from(xadesObjectXml, "utf-8")));
 
-  // 9. Build SignedInfo
-  //    EXACTLY 3 References: #idPackageObject, #idOfficeObject, #idSignedProperties
-  //    Part digests are in the Manifest inside idPackageObject, NOT here
+  // ── STEP 9: Build SignedInfo (EXACTLY 3 References) ──────────────────────────
   const signedInfoXml = (
     `<SignedInfo xmlns="${NS_XMLDSIG}">` +
     `<CanonicalizationMethod Algorithm="${NS_C14N}"/>` +
@@ -548,14 +638,17 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     `</SignedInfo>`
   );
 
-  // 10. Sign over C14N-canonicalized SignedInfo bytes
+  // ── STEP 10: Sign over C14N-canonicalized SignedInfo ─────────────────────────
   const signedInfoC14n = canonicalizeXmlBytes(Buffer.from(signedInfoXml, "utf-8"));
   const md = forge.md.sha256.create();
   md.update(signedInfoC14n.toString("binary"));
   const signatureBytes = Buffer.from(privateKey.sign(md), "binary");
   const signatureB64   = signatureBytes.toString("base64");
 
-  // 11. Build KeyInfo with embedded cert chain
+  // ── STEP 11: Build KeyInfo with full X.509 chain ─────────────────────────────
+  //
+  // Embed ALL certificates: User → Intermediate → Root
+  // Word uses this chain to validate the certificate path.
   const certDerList = certChain.map(c =>
     Buffer.from(
       forge.asn1.toDer(forge.pki.certificateToAsn1(c)).getBytes(), "binary"
@@ -569,31 +662,33 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     `</KeyInfo>`
   );
 
-  // 12. Optional RFC 3161 TSA timestamp (XAdES-T)
+  // ── STEP 12: RFC 3161 TSA timestamp (XAdES-T) ────────────────────────────────
+  //
+  // The timestamp covers the SignatureValue bytes (not the whole document).
+  // It is placed in UnsignedProperties so it does NOT invalidate the signature.
+  // FreeTSA (https://freetsa.org/tsr) is used as the default TSA.
   let unsignedPropsXml = "";
   let timestamped      = false;
-  if (tsaUrl) {
-    const tsaToken = await requestTsa(signatureBytes, tsaUrl);
-    if (tsaToken) {
-      timestamped = true;
-      unsignedPropsXml = (
-        `<Object xmlns="${NS_XMLDSIG}">` +
-        `<xd:QualifyingProperties xmlns:xd="${NS_XADES}" Target="#idPackageSignature">` +
-        `<xd:UnsignedProperties>` +
-        `<xd:UnsignedSignatureProperties>` +
-        `<xd:SignatureTimeStamp>` +
-        `<xd:EncapsulatedTimeStamp>${tsaToken.toString("base64")}</xd:EncapsulatedTimeStamp>` +
-        `</xd:SignatureTimeStamp>` +
-        `</xd:UnsignedSignatureProperties>` +
-        `</xd:UnsignedProperties>` +
-        `</xd:QualifyingProperties>` +
-        `</Object>`
-      );
-    }
+  const effectiveTsaUrl = tsaUrl || "https://freetsa.org/tsr";
+  const tsaToken = await requestTsa(signatureBytes, effectiveTsaUrl);
+  if (tsaToken) {
+    timestamped = true;
+    unsignedPropsXml = (
+      `<Object xmlns="${NS_XMLDSIG}">` +
+      `<xd:QualifyingProperties xmlns:xd="${NS_XADES}" Target="#idPackageSignature">` +
+      `<xd:UnsignedProperties>` +
+      `<xd:UnsignedSignatureProperties>` +
+      `<xd:SignatureTimeStamp Id="idSignatureTimeStamp">` +
+      `<xd:EncapsulatedTimeStamp Encoding="http://uri.etsi.org/01903/v1.2.2#DER">${tsaToken.toString("base64")}</xd:EncapsulatedTimeStamp>` +
+      `</xd:SignatureTimeStamp>` +
+      `</xd:UnsignedSignatureProperties>` +
+      `</xd:UnsignedProperties>` +
+      `</xd:QualifyingProperties>` +
+      `</Object>`
+    );
   }
 
-  // 13. Assemble sig1.xml
-  //     Namespace declarations on root Signature element for Word compatibility
+  // ── STEP 13: Assemble sig1.xml ───────────────────────────────────────────────
   const signatureXml = (
     `<?xml version="1.0" encoding="UTF-8"?>` +
     `<Signature Id="idPackageSignature"` +
@@ -611,69 +706,14 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     `</Signature>`
   );
 
-  // 14. Embed into DOCX ZIP
+  // ── STEP 14: Embed sig1.xml — THIS IS THE LAST ZIP OPERATION ─────────────────
+  //
+  // sig1.xml is in _xmlsignatures/ which is excluded from the Manifest,
+  // so adding it here does NOT invalidate the signature.
+  // After this point: NO MORE ZIP MODIFICATIONS.
   zip.file("_xmlsignatures/sig1.xml", signatureXml);
 
-  if (!zip.files["_xmlsignatures/origin.sigs"]) {
-    zip.file("_xmlsignatures/origin.sigs", "");
-  }
-
-  // _xmlsignatures/_rels/.rels — relationship from origin.sigs to sig1.xml
-  const originRels = (
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-    `<Relationships xmlns="${NS_OPC_REL}">` +
-    `<Relationship Id="rId1" ` +
-    `Type="http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/signature" ` +
-    `Target="sig1.xml"/>` +
-    `</Relationships>`
-  );
-  zip.file("_xmlsignatures/_rels/.rels", originRels);
-
-  // _rels/.rels — add digital-signature/origin relationship
-  const originRelType = "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/origin";
-  let rootRels = "";
-  if (zip.files["_rels/.rels"]) {
-    rootRels = await zip.files["_rels/.rels"].async("string");
-  }
-  if (!rootRels.includes(originRelType)) {
-    const originRel = (
-      `<Relationship Id="rIdSigOrigin" ` +
-      `Type="${originRelType}" ` +
-      `Target="/_xmlsignatures/origin.sigs"/>`
-    );
-    rootRels = rootRels.includes("</Relationships>")
-      ? rootRels.replace("</Relationships>", `${originRel}</Relationships>`)
-      : (
-        `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-        `<Relationships xmlns="${NS_OPC_REL}">` +
-        originRel +
-        `</Relationships>`
-      );
-    zip.file("_rels/.rels", rootRels);
-  }
-
-  // [Content_Types].xml — add content types for signature parts
-  const sigCt    = "application/vnd.openxmlformats-package.digital-signature-xmlsignature+xml";
-  const originCt = "application/vnd.openxmlformats-package.digital-signature-origin";
-  let contentTypes = "";
-  if (zip.files["[Content_Types].xml"]) {
-    contentTypes = await zip.files["[Content_Types].xml"].async("string");
-  }
-  if (!contentTypes.includes(sigCt)) {
-    contentTypes = contentTypes.replace(
-      "</Types>",
-      `<Override PartName="/_xmlsignatures/sig1.xml" ContentType="${sigCt}"/></Types>`
-    );
-  }
-  if (!contentTypes.includes(originCt)) {
-    contentTypes = contentTypes.replace(
-      "</Types>",
-      `<Override PartName="/_xmlsignatures/origin.sigs" ContentType="${originCt}"/></Types>`
-    );
-  }
-  zip.file("[Content_Types].xml", contentTypes);
-
-  // 15. Generate output
+  // ── STEP 15: Generate output ─────────────────────────────────────────────────
   const signedDocx = await zip.generateAsync({
     type:               "nodebuffer",
     compression:        "DEFLATE",

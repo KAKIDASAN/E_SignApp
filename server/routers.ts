@@ -1198,13 +1198,38 @@ export const appRouter = router({
         // ── OOXML path: .docx files must use ooxmlSigningService ─────────────
         if (isDocx) {
           // Build P12 from PEM cert + encrypted private key
+          // CRITICAL: Include the full CA chain (Root → Intermediate → User) so Word
+          // can build the certificate path and show "Certificate chain present".
           const { decryptPrivateKey } = await import('./keyVaultService.js');
           const { default: forge } = await import('node-forge');
+          const { listCaEntries } = await import('./db.js');
+
           // decryptPrivateKey handles both JSON envelope (v=2) and gcm: colon-delimited (seed) formats
           const privKeyPem = decryptPrivateKey(encryptedPrivateKey);
           const privKey = forge.pki.privateKeyFromPem(privKeyPem);
           const cert = forge.pki.certificateFromPem(certPem);
-          const p12Asn1 = forge.pkcs12.toPkcs12Asn1(privKey, [cert], 'ooxml-temp', { algorithm: '3des' });
+
+          // Fetch all active CA certificates from the registry to build the chain.
+          // Order: user cert first, then intermediates (non-self-signed), then roots (self-signed).
+          const chainCerts: forge.pki.Certificate[] = [cert];
+          try {
+            const caEntries = await listCaEntries();
+            for (const ca of caEntries) {
+              if (!ca.certPem) continue;
+              try {
+                const caCert = forge.pki.certificateFromPem(ca.certPem);
+                // Don't add the user cert again if it somehow ended up in the CA registry
+                if (caCert.serialNumber === cert.serialNumber) continue;
+                chainCerts.push(caCert);
+              } catch {
+                // Skip malformed CA certs
+              }
+            }
+          } catch {
+            // Non-fatal: if CA lookup fails, proceed with user cert only
+          }
+
+          const p12Asn1 = forge.pkcs12.toPkcs12Asn1(privKey, chainCerts, 'ooxml-temp', { algorithm: '3des' });
           const p12Buffer = Buffer.from(forge.asn1.toDer(p12Asn1).getBytes(), 'binary');
 
           const { signDocx: ooxmlSign } = await import('./ooxmlSigningService.js');
