@@ -1,23 +1,62 @@
 /**
  * OOXML Digital Signature Service for Microsoft Word (.docx)
  * ===========================================================
- * Implements ECMA-376 Part 2 §13 (OPC Digital Signatures) + W3C XMLDSig
- * Produces signatures that Microsoft Word recognises natively.
+ * Implements ECMA-376 Part 2 §13 (OPC Digital Signatures) + W3C XMLDSig + XAdES-EPES
+ * Produces signatures that Microsoft Word recognises natively in the Signatures pane.
  *
- * ── KEY FIX NOTES ──────────────────────────────────────────────────────────
- * BUG 1 (FIXED): SignedInfo was signed as raw UTF-8 string.
- *   Word verifies over C14N-canonicalized <SignedInfo> bytes.
- *   FIX: canonicalizeXmlBytes() strips XML declaration + normalises line
- *   endings before the RSA-SHA256 sign/verify operation.
+ * ── ARCHITECTURE ────────────────────────────────────────────────────────────
+ * Word requires the following exact structure in sig1.xml:
  *
- * BUG 2 (FIXED): Part digests computed on raw ZIP bytes for XML parts.
- *   XML parts must be C14N-canonicalized before hashing.
- *   FIX: isXmlPart() drives per-part canonicalization.
+ * <Signature Id="idPackageSignature">
+ *   <SignedInfo>
+ *     <CanonicalizationMethod Algorithm="c14n"/>
+ *     <SignatureMethod Algorithm="rsa-sha256"/>
+ *     <Reference URI="#idPackageObject" Type="...Object">   ← digest of idPackageObject
+ *     <Reference URI="#idOfficeObject"  Type="...Object">   ← digest of idOfficeObject
+ *     <Reference URI="#idSignedProperties" Type="...SignedProperties"> ← XAdES
+ *   </SignedInfo>
+ *   <SignatureValue/>
+ *   <KeyInfo><X509Data><X509Certificate/></X509Data></KeyInfo>
  *
- * BUG 3 (FIXED): <SignedInfo> only referenced the two Object blocks.
- *   OPC requires <SignedInfo> to also contain one <Reference> per signed
- *   part URI (same digests as the <Manifest> inside idPackageObject).
- *   FIX: signedInfoPartRefs[] mirrors manifestRefs[] in <SignedInfo>.
+ *   <Object Id="idPackageObject">
+ *     <Manifest>  ← one <Reference> per signed part (NOT in SignedInfo)
+ *     </Manifest>
+ *     <SignatureProperties>
+ *       <SignatureProperty Id="idSignatureTime">
+ *         <mdssi:SignatureTime><mdssi:Format/><mdssi:Value/></mdssi:SignatureTime>
+ *       </SignatureProperty>
+ *     </SignatureProperties>
+ *   </Object>
+ *
+ *   <Object Id="idOfficeObject">
+ *     <SignatureProperties>
+ *       <SignatureProperty Id="idOfficeV1Details" Target="#idPackageSignature">
+ *         <dssi:SignatureInfoV1>...</dssi:SignatureInfoV1>
+ *       </SignatureProperty>
+ *     </SignatureProperties>
+ *   </Object>
+ *
+ *   <Object>
+ *     <xd:QualifyingProperties Target="#idPackageSignature">
+ *       <xd:SignedProperties Id="idSignedProperties">
+ *         <xd:SignedSignatureProperties>
+ *           <xd:SigningTime/>
+ *           <xd:SigningCertificate><xd:Cert>...</xd:Cert></xd:SigningCertificate>
+ *           <xd:SignaturePolicyIdentifier><xd:SignaturePolicyImplied/></xd:SignaturePolicyIdentifier>
+ *         </xd:SignedSignatureProperties>
+ *       </xd:SignedProperties>
+ *     </xd:QualifyingProperties>
+ *   </Object>
+ * </Signature>
+ *
+ * ── KEY RULES ────────────────────────────────────────────────────────────────
+ * 1. SignedInfo has EXACTLY 3 References: #idPackageObject, #idOfficeObject, #idSignedProperties
+ * 2. Part digests go in the Manifest inside idPackageObject (NOT in SignedInfo)
+ * 3. XAdES QualifyingProperties is required for Word to show the signature
+ * 4. [Content_Types].xml is EXCLUDED from the Manifest (Rule M12.4)
+ * 5. .rels parts use RelationshipTransform + C14N
+ * 6. XML parts use C14N only
+ * 7. SignedInfo is signed over its C14N-canonicalized form
  * ────────────────────────────────────────────────────────────────────────────
  */
 import * as crypto from "crypto";
@@ -33,6 +72,8 @@ const NS_C14N          = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 const NS_SHA256        = "http://www.w3.org/2001/04/xmlenc#sha256";
 const NS_RSA_SHA256    = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 const NS_REL_TRANSFORM = "http://schemas.openxmlformats.org/package/2006/RelationshipTransform";
+const NS_XADES         = "http://uri.etsi.org/01903/v1.3.2#";
+const NS_XADES_SIGNED_PROPS = "http://uri.etsi.org/01903#SignedProperties";
 
 export interface OoxmlSignOptions {
   docxBuffer:      Buffer;
@@ -120,7 +161,17 @@ function isXmlPart(name: string): boolean {
   return XML_EXTENSIONS.has(name.split(".").pop()?.toLowerCase() ?? "");
 }
 
-function getContentType(name: string): string {
+function getContentTypeFromMap(name: string, ctMap: Map<string, string>): string {
+  // Try exact match first (with leading slash)
+  const withSlash = name.startsWith("/") ? name : `/${name}`;
+  if (ctMap.has(withSlash)) return ctMap.get(withSlash)!;
+  // Try without leading slash
+  if (ctMap.has(name)) return ctMap.get(name)!;
+  // Fall back to extension-based lookup
+  return getContentTypeByExtension(name);
+}
+
+function getContentTypeByExtension(name: string): string {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   const map: Record<string, string> = {
     xml:  "application/xml",
@@ -139,6 +190,45 @@ function getContentType(name: string): string {
     otf:  "application/x-font-opentype",
   };
   return map[ext] ?? "application/octet-stream";
+}
+
+/**
+ * Parse [Content_Types].xml to build a map of PartName → ContentType
+ */
+function parseContentTypes(xml: string): Map<string, string> {
+  const map = new Map<string, string>();
+  // Parse Override elements: <Override PartName="/word/document.xml" ContentType="..."/>
+  const overrideRe = /<Override\s+[^>]*PartName="([^"]+)"[^>]*ContentType="([^"]+)"/g;
+  let m;
+  while ((m = overrideRe.exec(xml)) !== null) {
+    map.set(m[1], m[2]);
+  }
+  // Also handle ContentType first, PartName second
+  const overrideRe2 = /<Override\s+[^>]*ContentType="([^"]+)"[^>]*PartName="([^"]+)"/g;
+  while ((m = overrideRe2.exec(xml)) !== null) {
+    map.set(m[2], m[1]);
+  }
+  // Parse Default elements: <Default Extension="rels" ContentType="..."/>
+  const defaultRe = /<Default\s+[^>]*Extension="([^"]+)"[^>]*ContentType="([^"]+)"/g;
+  while ((m = defaultRe.exec(xml)) !== null) {
+    map.set(`*.${m[1]}`, m[2]);
+  }
+  return map;
+}
+
+/**
+ * Get content type for a part using the parsed content types map
+ */
+function resolveContentType(name: string, ctMap: Map<string, string>): string {
+  const withSlash = name.startsWith("/") ? name : `/${name}`;
+  // Try exact override match
+  if (ctMap.has(withSlash)) return ctMap.get(withSlash)!;
+  if (ctMap.has(name)) return ctMap.get(name)!;
+  // Try default by extension
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (ctMap.has(`*.${ext}`)) return ctMap.get(`*.${ext}`)!;
+  // Fall back to extension-based lookup
+  return getContentTypeByExtension(name);
 }
 
 // ── RFC 3161 TSA ─────────────────────────────────────────────────────────────
@@ -226,7 +316,6 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
   if (settingsFile) {
     try {
       const settingsXml = (await settingsFile.async("string")) as string;
-      // Remove the entire <w:compat>...</w:compat> block (may span multiple lines)
       const stripped = settingsXml
         .replace(/<w:compat[\s\S]*?<\/w:compat>/gi, "")
         .replace(/<w:compatSetting[^/]*/gi, "")
@@ -237,17 +326,27 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     }
   }
 
-  // 3. Compute per-part digests
+  // 3. Parse [Content_Types].xml to get accurate content types
+  let ctMap = new Map<string, string>();
+  if (zip.files["[Content_Types].xml"]) {
+    const ctXml = await zip.files["[Content_Types].xml"].async("string");
+    ctMap = parseContentTypes(ctXml);
+  }
+
+  // 4. Compute per-part digests for the Manifest
+  //    EXCLUDE: [Content_Types].xml (Rule M12.4), _xmlsignatures/*, directories
   const partNames = Object.keys(zip.files).filter(
-    n => !n.startsWith("_xmlsignatures/") && !n.endsWith("/") && !n.endsWith(".sigs")
+    n => !n.startsWith("_xmlsignatures/") &&
+         !n.endsWith("/") &&
+         !n.endsWith(".sigs") &&
+         n !== "[Content_Types].xml"
   );
 
-  const manifestRefs:       string[] = [];
-  const signedInfoPartRefs: string[] = [];
+  const manifestRefs: string[] = [];
 
   for (const name of partNames) {
     const rawBytes = await zip.files[name].async("nodebuffer");
-    const ct       = getContentType(name);
+    const ct       = resolveContentType(name, ctMap);
     const uri      = `/${name}?ContentType=${encodeURIComponent(ct)}`;
 
     let digestBytes: Buffer;
@@ -255,7 +354,9 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
 
     if (name.endsWith(".rels")) {
       // Relationship parts: RelationshipTransform + C14N
-      digestBytes = canonicalizeXmlBytes(rawBytes);
+      // Apply RelationshipTransform: filter relationships by SourceType
+      const filteredRels = applyRelationshipTransform(rawBytes.toString("utf-8"));
+      digestBytes = canonicalizeXmlBytes(Buffer.from(filteredRels, "utf-8"));
       transforms  = (
         `<Transforms>` +
         `<Transform Algorithm="${NS_REL_TRANSFORM}"/>` +
@@ -274,26 +375,25 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
 
     const digest = sha256b64(digestBytes);
 
-    const ref = (
+    manifestRefs.push(
       `<Reference URI="${uri}">` +
       transforms +
       `<DigestMethod Algorithm="${NS_SHA256}"/>` +
       `<DigestValue>${digest}</DigestValue>` +
       `</Reference>`
     );
-    manifestRefs.push(ref);
-    signedInfoPartRefs.push(ref);
   }
 
-  // 4. Build idPackageObject
+  // 5. Build idPackageObject
+  //    Contains: Manifest (part digests) + SignatureProperties (signing time)
   const manifestXml = `<Manifest xmlns="${NS_XMLDSIG}">${manifestRefs.join("")}</Manifest>`;
   const sigPropsXml = (
-    `<SignatureProperties xmlns="${NS_XMLDSIG}">` +
+    `<SignatureProperties xmlns="${NS_XMLDSIG}" Id="id-signature-time-${signingTime.getTime()}">` +
     `<SignatureProperty Id="idSignatureTime" Target="#idPackageSignature">` +
-    `<SignatureTime xmlns="${NS_OPC_DIGSIG}">` +
-    `<Format>YYYY-MM-DDThh:mm:ssTZD</Format>` +
-    `<Value>${isoDate(signingTime)}</Value>` +
-    `</SignatureTime>` +
+    `<mdssi:SignatureTime xmlns:mdssi="${NS_OPC_DIGSIG}">` +
+    `<mdssi:Format>YYYY-MM-DDThh:mm:ssTZD</mdssi:Format>` +
+    `<mdssi:Value>${isoDate(signingTime)}</mdssi:Value>` +
+    `</mdssi:SignatureTime>` +
     `</SignatureProperty>` +
     `</SignatureProperties>`
   );
@@ -303,65 +403,132 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     `</Object>`
   );
 
-  // 5. Build idOfficeObject
+  // 6. Build idOfficeObject
+  //    Contains: SignatureInfoV1 with Office-specific metadata
   const officeObjectXml = (
     `<Object Id="idOfficeObject" xmlns="${NS_XMLDSIG}">` +
     `<SignatureProperties>` +
-    `<SignatureProperty Id="idSignaturePurpose" Target="#idPackageSignature">` +
-    `<SignatureInfoV1 xmlns="${NS_OFFICE_DS}">` +
-    `<SetupID>{00000000-0000-0000-0000-000000000000}</SetupID>` +
-    `<SignatureText/>` +
-    `<SignatureImage/>` +
-    `<SignatureComments>${commitmentType}</SignatureComments>` +
-    `<WindowsVersion>10.0</WindowsVersion>` +
-    `<OfficeVersion>16.0</OfficeVersion>` +
-    `<ApplicationVersion>16.0</ApplicationVersion>` +
-    `<Monitors>1</Monitors>` +
-    `<HorizontalResolution>1920</HorizontalResolution>` +
-    `<VerticalResolution>1080</VerticalResolution>` +
-    `<ColorDepth>32</ColorDepth>` +
-    `<SignatureProviderId>{00000000-0000-0000-0000-000000000000}</SignatureProviderId>` +
-    `<SignatureProviderUrl/>` +
-    `<SignatureProviderDetails>9</SignatureProviderDetails>` +
-    `<SignatureType>1</SignatureType>` +
-    `</SignatureInfoV1>` +
+    `<SignatureProperty Id="idOfficeV1Details" Target="#idPackageSignature">` +
+    `<dssi:SignatureInfoV1 xmlns:dssi="${NS_OFFICE_DS}">` +
+    `<dssi:SetupID>{00000000-0000-0000-0000-000000000000}</dssi:SetupID>` +
+    `<dssi:SignatureText/>` +
+    `<dssi:SignatureImage/>` +
+    `<dssi:SignatureComments>${commitmentType}</dssi:SignatureComments>` +
+    `<dssi:WindowsVersion>10.0</dssi:WindowsVersion>` +
+    `<dssi:OfficeVersion>16.0</dssi:OfficeVersion>` +
+    `<dssi:ApplicationVersion>16.0</dssi:ApplicationVersion>` +
+    `<dssi:Monitors>1</dssi:Monitors>` +
+    `<dssi:HorizontalResolution>1920</dssi:HorizontalResolution>` +
+    `<dssi:VerticalResolution>1080</dssi:VerticalResolution>` +
+    `<dssi:ColorDepth>32</dssi:ColorDepth>` +
+    `<dssi:SignatureProviderId>{00000000-0000-0000-0000-000000000000}</dssi:SignatureProviderId>` +
+    `<dssi:SignatureProviderUrl/>` +
+    `<dssi:SignatureProviderDetails>9</dssi:SignatureProviderDetails>` +
+    `<dssi:SignatureType>1</dssi:SignatureType>` +
+    `<dssi:ManifestHashAlgorithm>${NS_SHA256}</dssi:ManifestHashAlgorithm>` +
+    `</dssi:SignatureInfoV1>` +
     `</SignatureProperty>` +
     `</SignatureProperties>` +
     `</Object>`
   );
 
-  // 6. Compute Object digests (C14N before hashing)
-  const packageObjectDigest = sha256b64(canonicalizeXmlBytes(Buffer.from(packageObjectXml, "utf-8")));
-  const officeObjectDigest  = sha256b64(canonicalizeXmlBytes(Buffer.from(officeObjectXml, "utf-8")));
+  // 7. Build XAdES QualifyingProperties Object
+  //    This is what Word uses to display the signature in the Signatures pane
+  //    Contains: SignedProperties with signing time, certificate digest, policy
+  const certDerForDigest = Buffer.from(
+    forge.asn1.toDer(forge.pki.certificateToAsn1(certificate)).getBytes(), "binary"
+  );
+  const certDigest = sha256b64(certDerForDigest);
 
-  // 7. Build SignedInfo
-  // Contains: all part references + idPackageObject ref + idOfficeObject ref
+  // Build issuer DN and serial for XAdES IssuerSerial
+  const issuerDN = formatDN(certificate.issuer.attributes);
+  const serialHex = certificate.serialNumber;
+  // Convert hex serial to decimal
+  const serialDec = BigInt("0x" + serialHex).toString(10);
+
+  const xadesObjectXml = (
+    `<Object xmlns="${NS_XMLDSIG}">` +
+    `<xd:QualifyingProperties xmlns:xd="${NS_XADES}" Target="#idPackageSignature">` +
+    `<xd:SignedProperties Id="idSignedProperties">` +
+    `<xd:SignedSignatureProperties>` +
+    `<xd:SigningTime>${isoDate(signingTime)}</xd:SigningTime>` +
+    `<xd:SigningCertificate>` +
+    `<xd:Cert>` +
+    `<xd:CertDigest>` +
+    `<DigestMethod Algorithm="${NS_SHA256}"/>` +
+    `<DigestValue>${certDigest}</DigestValue>` +
+    `</xd:CertDigest>` +
+    `<xd:IssuerSerial>` +
+    `<X509IssuerName>${issuerDN}</X509IssuerName>` +
+    `<X509SerialNumber>${serialDec}</X509SerialNumber>` +
+    `</xd:IssuerSerial>` +
+    `</xd:Cert>` +
+    `</xd:SigningCertificate>` +
+    `<xd:SignaturePolicyIdentifier>` +
+    `<xd:SignaturePolicyImplied/>` +
+    `</xd:SignaturePolicyIdentifier>` +
+    `<xd:SignatureProductionPlace>` +
+    `<xd:City/>` +
+    `<xd:StateOrProvince/>` +
+    `<xd:PostalCode/>` +
+    `<xd:CountryName/>` +
+    `</xd:SignatureProductionPlace>` +
+    `<xd:SignerRole>` +
+    `<xd:ClaimedRoles>` +
+    `<xd:ClaimedRole> </xd:ClaimedRole>` +
+    `</xd:ClaimedRoles>` +
+    `</xd:SignerRole>` +
+    `</xd:SignedSignatureProperties>` +
+    `<xd:SignedDataObjectProperties>` +
+    `<xd:CommitmentTypeIndication>` +
+    `<xd:CommitmentTypeId>` +
+    `<xd:Identifier>http://uri.etsi.org/01903/v1.2.2#ProofOfOrigin</xd:Identifier>` +
+    `<xd:Description>${commitmentType}</xd:Description>` +
+    `</xd:CommitmentTypeId>` +
+    `<xd:AllSignedDataObjects/>` +
+    `</xd:CommitmentTypeIndication>` +
+    `</xd:SignedDataObjectProperties>` +
+    `</xd:SignedProperties>` +
+    `</xd:QualifyingProperties>` +
+    `</Object>`
+  );
+
+  // 8. Compute Object digests (C14N before hashing)
+  const packageObjectDigest  = sha256b64(canonicalizeXmlBytes(Buffer.from(packageObjectXml, "utf-8")));
+  const officeObjectDigest   = sha256b64(canonicalizeXmlBytes(Buffer.from(officeObjectXml, "utf-8")));
+  const xadesObjectDigest    = sha256b64(canonicalizeXmlBytes(Buffer.from(xadesObjectXml, "utf-8")));
+
+  // 9. Build SignedInfo
+  //    EXACTLY 3 References: #idPackageObject, #idOfficeObject, #idSignedProperties
+  //    Part digests are in the Manifest inside idPackageObject, NOT here
   const signedInfoXml = (
     `<SignedInfo xmlns="${NS_XMLDSIG}">` +
     `<CanonicalizationMethod Algorithm="${NS_C14N}"/>` +
     `<SignatureMethod Algorithm="${NS_RSA_SHA256}"/>` +
-    signedInfoPartRefs.join("") +
-    `<Reference URI="#idPackageObject" Type="${NS_XMLDSIG}Object">` +
-    `<Transforms><Transform Algorithm="${NS_C14N}"/></Transforms>` +
+    `<Reference Type="${NS_XMLDSIG}Object" URI="#idPackageObject">` +
     `<DigestMethod Algorithm="${NS_SHA256}"/>` +
     `<DigestValue>${packageObjectDigest}</DigestValue>` +
     `</Reference>` +
-    `<Reference URI="#idOfficeObject" Type="${NS_XMLDSIG}Object">` +
-    `<Transforms><Transform Algorithm="${NS_C14N}"/></Transforms>` +
+    `<Reference Type="${NS_XMLDSIG}Object" URI="#idOfficeObject">` +
     `<DigestMethod Algorithm="${NS_SHA256}"/>` +
     `<DigestValue>${officeObjectDigest}</DigestValue>` +
+    `</Reference>` +
+    `<Reference Type="${NS_XADES_SIGNED_PROPS}" URI="#idSignedProperties">` +
+    `<Transforms><Transform Algorithm="${NS_C14N}"/></Transforms>` +
+    `<DigestMethod Algorithm="${NS_SHA256}"/>` +
+    `<DigestValue>${xadesObjectDigest}</DigestValue>` +
     `</Reference>` +
     `</SignedInfo>`
   );
 
-  // 8. Sign over C14N-canonicalized SignedInfo bytes (CRITICAL FIX)
+  // 10. Sign over C14N-canonicalized SignedInfo bytes
   const signedInfoC14n = canonicalizeXmlBytes(Buffer.from(signedInfoXml, "utf-8"));
   const md = forge.md.sha256.create();
   md.update(signedInfoC14n.toString("binary"));
   const signatureBytes = Buffer.from(privateKey.sign(md), "binary");
   const signatureB64   = signatureBytes.toString("base64");
 
-  // 9. Build KeyInfo with embedded cert chain
+  // 11. Build KeyInfo with embedded cert chain
   const certDerList = certChain.map(c =>
     Buffer.from(
       forge.asn1.toDer(forge.pki.certificateToAsn1(c)).getBytes(), "binary"
@@ -375,7 +542,7 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     `</KeyInfo>`
   );
 
-  // 10. Optional RFC 3161 TSA timestamp
+  // 12. Optional RFC 3161 TSA timestamp (XAdES-T)
   let unsignedPropsXml = "";
   let timestamped      = false;
   if (tsaUrl) {
@@ -384,38 +551,47 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
       timestamped = true;
       unsignedPropsXml = (
         `<Object xmlns="${NS_XMLDSIG}">` +
-        `<UnsignedProperties xmlns="http://uri.etsi.org/01903/v1.3.2#">` +
-        `<UnsignedSignatureProperties>` +
-        `<SignatureTimeStamp>` +
-        `<EncapsulatedTimeStamp>${tsaToken.toString("base64")}</EncapsulatedTimeStamp>` +
-        `</SignatureTimeStamp>` +
-        `</UnsignedSignatureProperties>` +
-        `</UnsignedProperties>` +
+        `<xd:QualifyingProperties xmlns:xd="${NS_XADES}" Target="#idPackageSignature">` +
+        `<xd:UnsignedProperties>` +
+        `<xd:UnsignedSignatureProperties>` +
+        `<xd:SignatureTimeStamp>` +
+        `<xd:EncapsulatedTimeStamp>${tsaToken.toString("base64")}</xd:EncapsulatedTimeStamp>` +
+        `</xd:SignatureTimeStamp>` +
+        `</xd:UnsignedSignatureProperties>` +
+        `</xd:UnsignedProperties>` +
+        `</xd:QualifyingProperties>` +
         `</Object>`
       );
     }
   }
 
-  // 11. Assemble sig1.xml
+  // 13. Assemble sig1.xml
+  //     Namespace declarations on root Signature element for Word compatibility
   const signatureXml = (
     `<?xml version="1.0" encoding="UTF-8"?>` +
-    `<Signature Id="idPackageSignature" xmlns="${NS_XMLDSIG}">` +
+    `<Signature Id="idPackageSignature"` +
+    ` xmlns="${NS_XMLDSIG}"` +
+    ` xmlns:dssi="${NS_OFFICE_DS}"` +
+    ` xmlns:mdssi="${NS_OPC_DIGSIG}"` +
+    ` xmlns:xd="${NS_XADES}">` +
     signedInfoXml +
-    `<SignatureValue Id="idPackageSignatureValue">${signatureB64}</SignatureValue>` +
+    `<SignatureValue Id="idPackageSignature-signature-value">${signatureB64}</SignatureValue>` +
     keyInfoXml +
     packageObjectXml +
     officeObjectXml +
+    xadesObjectXml +
     unsignedPropsXml +
     `</Signature>`
   );
 
-  // 12. Embed into DOCX ZIP
+  // 14. Embed into DOCX ZIP
   zip.file("_xmlsignatures/sig1.xml", signatureXml);
 
   if (!zip.files["_xmlsignatures/origin.sigs"]) {
     zip.file("_xmlsignatures/origin.sigs", "");
   }
 
+  // _xmlsignatures/_rels/.rels — relationship from origin.sigs to sig1.xml
   const originRels = (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<Relationships xmlns="${NS_OPC_REL}">` +
@@ -426,6 +602,7 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
   );
   zip.file("_xmlsignatures/_rels/.rels", originRels);
 
+  // _rels/.rels — add digital-signature/origin relationship
   const originRelType = "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/origin";
   let rootRels = "";
   if (zip.files["_rels/.rels"]) {
@@ -448,6 +625,7 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     zip.file("_rels/.rels", rootRels);
   }
 
+  // [Content_Types].xml — add content types for signature parts
   const sigCt    = "application/vnd.openxmlformats-package.digital-signature-xmlsignature+xml";
   const originCt = "application/vnd.openxmlformats-package.digital-signature-origin";
   let contentTypes = "";
@@ -468,7 +646,7 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
   }
   zip.file("[Content_Types].xml", contentTypes);
 
-  // 13. Generate output — MUST be the last operation before returning
+  // 15. Generate output
   const signedDocx = await zip.generateAsync({
     type:               "nodebuffer",
     compression:        "DEFLATE",
@@ -494,6 +672,35 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     timestamped,
     signatureXml,
   };
+}
+
+/**
+ * Apply RelationshipTransform: filter .rels XML to only include
+ * relationships that are NOT digital-signature related.
+ * This ensures the signature doesn't cover its own relationship entry.
+ */
+function applyRelationshipTransform(relsXml: string): string {
+  // Remove digital-signature relationship entries to avoid circular dependency
+  const sigTypes = [
+    "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/origin",
+    "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/signature",
+  ];
+  let result = relsXml;
+  for (const sigType of sigTypes) {
+    // Remove Relationship elements with this Type
+    const re = new RegExp(
+      `<Relationship[^>]*Type="${sigType.replace(/\//g, "\\/")}[^"]*"[^>]*\\/>`,
+      "g"
+    );
+    result = result.replace(re, "");
+    // Also handle multi-line
+    const re2 = new RegExp(
+      `<Relationship[^>]*Type="${sigType.replace(/\//g, "\\/")}[^"]*"[\\s\\S]*?\\/>`,
+      "g"
+    );
+    result = result.replace(re2, "");
+  }
+  return result;
 }
 
 // ── Core: verifyDocx ─────────────────────────────────────────────────────────
@@ -542,28 +749,24 @@ export async function verifyDocx(docxBuffer: Buffer): Promise<OoxmlVerifyResult>
     if (result.certExpired) {
       errors.push(`Certificate expired on ${result.certNotAfter.toISOString()}`);
     }
+
     // Extract RFC 3161 timestamp from XAdES UnsignedSignatureProperties
     const tstMatch = sigXml.match(/<[^:>]*:?EncapsulatedTimeStamp[^>]*>([^<]+)<\/[^:>]*:?EncapsulatedTimeStamp>/);
     if (tstMatch) {
       result.timestampPresent = true;
       result.xadesLevel = 'T';
       try {
-        // Parse the DER-encoded TimeStampToken to extract the genTime
         const tstDer = Buffer.from(tstMatch[1].replace(/\s/g, ''), 'base64');
-        // genTime is a GeneralizedTime string in the TSTInfo structure
-        // Search for the pattern in the raw DER bytes (ASN.1 GeneralizedTime = tag 0x18)
         const tstStr = tstDer.toString('binary');
         const genTimeMatch = tstStr.match(/\x18([\x0e-\x1f])([0-9]{14,15}Z?)/);
         if (genTimeMatch) {
           const raw = genTimeMatch[2];
-          // Parse YYYYMMDDHHMMSSZ
           const y = raw.slice(0,4), mo = raw.slice(4,6), d = raw.slice(6,8);
           const h = raw.slice(8,10), mi = raw.slice(10,12), s = raw.slice(12,14);
           result.timestampTime = `${y}-${mo}-${d}T${h}:${mi}:${s}Z`;
         } else {
           result.timestampTime = 'Embedded (time unparseable)';
         }
-        // Try to extract TSA issuer CN from the token
         const issuerMatch = tstStr.match(/FreeTSA|Sectigo|DigiCert|GlobalSign|Comodo|HARICA/);
         result.timestampIssuer = issuerMatch ? issuerMatch[0] + ' TSA' : 'RFC 3161 TSA';
       } catch {
@@ -590,8 +793,11 @@ export async function verifyDocx(docxBuffer: Buffer): Promise<OoxmlVerifyResult>
       result.integrityOk = false;
     }
 
-    const stMatch = sigXml.match(/<(?:[\w]+:)?Value>([^<]+)<\/(?:[\w]+:)?Value>/);
-    if (stMatch) result.signingTime = stMatch[1];
+    // Extract signing time from XAdES SigningTime or mdssi:Value
+    const xadesTimeMatch = sigXml.match(/<xd:SigningTime>([^<]+)<\/xd:SigningTime>/);
+    const mdssiTimeMatch  = sigXml.match(/<(?:mdssi:)?Value>([^<]+)<\/(?:mdssi:)?Value>/);
+    if (xadesTimeMatch) result.signingTime = xadesTimeMatch[1];
+    else if (mdssiTimeMatch) result.signingTime = mdssiTimeMatch[1];
 
     result.valid = result.integrityOk && !result.certExpired;
   } catch (e) {

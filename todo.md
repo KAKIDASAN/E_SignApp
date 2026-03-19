@@ -343,3 +343,9 @@
 - [x] Add: DOCX Signature Details panel in ValidationWorkflow (signer, signing time, issuer, serial, validity, TSA)
 - [x] Add: Word Signatures Pane instructions note in the panel
 - [x] All 55 tests pass
+
+## Round 38: Fix OOXML Signature Not Visible in Word
+- [ ] Deep diagnostic: generate signed DOCX, inspect all ZIP entries vs Word requirements
+- [ ] Fix _xmlsignatures/ folder structure, origin.sigs, content types, relationships
+- [ ] Verify Word shows signature in Signatures pane
+- [ ] All tests pass, checkpoint saved
