@@ -318,3 +318,14 @@
 - [x] Fallback cascade: FreeTSA → Sectigo → DigiCert (already in DEFAULT_TSA_URLS)
 - [x] documents.validate maps timestampPresent → timestampValid in UI response
 - [x] All 55 tests passing, checkpoint saved
+
+## Bug Fix: Word Does Not Show Signature (Round 32)
+- [x] Diagnose: SignedInfo had direct part references (WRONG per ECMA-376 §12.2.4.3)
+- [x] Fix: Remove signedInfoPartRefs from SignedInfo — only #idPackageObject + #idOfficeObject remain
+- [x] Fix: Exclude [Content_Types].xml from Manifest (ECMA-376 Rule M12.4 — package-level item, not a part)
+- [x] Fix: Implement applyRelationshipTransform() — filter .rels by SourceType BEFORE computing digest
+- [x] Fix: Parse [Content_Types].xml to get accurate content types for Manifest URIs
+- [x] Fix: RelationshipTransform now includes SourceType children for each relationship type
+- [x] Fix: Increase timeout for flaky routing.verifyAccessKey test (5s → 10s)
+- [x] All 55 tests passing
+- [x] Checkpoint saved

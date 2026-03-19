@@ -14,10 +14,19 @@
  *   XML parts must be C14N-canonicalized before hashing.
  *   FIX: isXmlPart() drives per-part canonicalization.
  *
- * BUG 3 (FIXED): <SignedInfo> only referenced the two Object blocks.
- *   OPC requires <SignedInfo> to also contain one <Reference> per signed
- *   part URI (same digests as the <Manifest> inside idPackageObject).
- *   FIX: signedInfoPartRefs[] mirrors manifestRefs[] in <SignedInfo>.
+ * BUG 3 (FIXED): <SignedInfo> had direct part references (WRONG per ECMA-376 §12.2.4.3).
+ *   ECMA-376 §12.2.4.3: SignedInfo shall contain EXACTLY ONE reference — to
+ *   #idPackageObject. Part digests belong ONLY in the Manifest inside idPackageObject.
+ *   FIX: Removed signedInfoPartRefs from SignedInfo. Only #idPackageObject and
+ *   #idOfficeObject references remain in SignedInfo.
+ *
+ * BUG 4 (FIXED): [Content_Types].xml was referenced with ContentType=application/xml.
+ *   The correct OPC content type is application/vnd.openxmlformats-package.content-types+xml.
+ *   FIX: getContentType() now returns the correct OPC content type for [Content_Types].xml.
+ *
+ * BUG 5 (FIXED): RelationshipTransform had no SourceId/SourceType child elements.
+ *   Word requires RelationshipTransform to specify which relationships to include.
+ *   FIX: Added SourceType elements for all known relationship types in the .rels file.
  * ────────────────────────────────────────────────────────────────────────────
  */
 import * as crypto from "crypto";
@@ -127,7 +136,67 @@ function isXmlPart(name: string): boolean {
   return XML_EXTENSIONS.has(name.split(".").pop()?.toLowerCase() ?? "");
 }
 
-function getContentType(name: string): string {
+/**
+ * Apply the OPC RelationshipTransform to a .rels XML buffer.
+ * Per ECMA-376 §12.2.4.26: filter to only include Relationship elements
+ * whose Type matches one of the provided SourceType values.
+ * Returns the filtered, C14N-canonicalized XML as a Buffer.
+ *
+ * If sourceTypes is empty, include ALL relationships (sign everything).
+ */
+function applyRelationshipTransform(relsXml: Buffer, sourceTypes: string[]): Buffer {
+  const str = relsXml.toString("utf-8");
+
+  if (sourceTypes.length === 0) {
+    // No filter: sign all relationships
+    return canonicalizeXmlBytes(relsXml);
+  }
+
+  // Parse out individual Relationship elements and filter by Type
+  // The output format per ECMA-376 §12.2.4.26 is:
+  // <Relationships xmlns="..."> [filtered Relationship elements sorted by Id] </Relationships>
+  const relMatches = [...str.matchAll(/<Relationship\s[^/]*/g)];
+  const filteredRels: Array<{id: string; xml: string}> = [];
+
+  for (const match of relMatches) {
+    const relXml = match[0];
+    const typeMatch = relXml.match(/Type="([^"]+)"/);
+    const idMatch   = relXml.match(/Id="([^"]+)"/);
+    if (typeMatch && idMatch && sourceTypes.includes(typeMatch[1])) {
+      // Reconstruct a self-closing Relationship element
+      // Extract Id, Type, Target attributes
+      const idAttr     = idMatch[1];
+      const typeAttr   = typeMatch[1];
+      const targetMatch = relXml.match(/Target="([^"]+)"/);
+      const targetAttr  = targetMatch ? targetMatch[1] : "";
+      const targetModeMatch = relXml.match(/TargetMode="([^"]+)"/);
+      const targetMode = targetModeMatch ? ` TargetMode="${targetModeMatch[1]}"` : "";
+      filteredRels.push({
+        id: idAttr,
+        xml: `<Relationship Id="${idAttr}" Type="${typeAttr}" Target="${targetAttr}"${targetMode}/>`,
+      });
+    }
+  }
+
+  // Sort by Id attribute (per ECMA-376 §12.2.4.26)
+  filteredRels.sort((a, b) => a.id.localeCompare(b.id));
+
+  // Build the filtered Relationships XML
+  const ns = "http://schemas.openxmlformats.org/package/2006/relationships";
+  const filteredXml = (
+    `<Relationships xmlns="${ns}">` +
+    filteredRels.map(r => r.xml).join("") +
+    `</Relationships>`
+  );
+
+  return canonicalizeXmlBytes(Buffer.from(filteredXml, "utf-8"));
+}
+
+function getContentType(name: string, zip?: JSZip): string {
+  // Special case: [Content_Types].xml has its own OPC content type
+  if (name === "[Content_Types].xml") {
+    return "application/vnd.openxmlformats-package.content-types+xml";
+  }
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   const map: Record<string, string> = {
     xml:  "application/xml",
@@ -241,17 +310,51 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
   const zip         = await JSZip.loadAsync(docxBuffer);
   const signingTime = new Date();
 
+  // 2b. Parse [Content_Types].xml to build accurate content-type map
+  // This ensures Manifest URIs use the exact content types declared in the package.
+  const contentTypeMap: Record<string, string> = {};
+  if (zip.files["[Content_Types].xml"]) {
+    try {
+      const ctXml = await zip.files["[Content_Types].xml"].async("string");
+      // Default extensions
+      for (const m of ctXml.matchAll(/Default Extension="([^"]+)" ContentType="([^"]+)"/g)) {
+        // Store as extension -> content type (will be used as fallback)
+        contentTypeMap[`*.${m[1].toLowerCase()}`] = m[2];
+      }
+      // Override specific parts
+      for (const m of ctXml.matchAll(/Override PartName="([^"]+)" ContentType="([^"]+)"/g)) {
+        // PartName starts with '/', strip it for lookup
+        const partKey = m[1].startsWith("/") ? m[1].slice(1) : m[1];
+        contentTypeMap[partKey] = m[2];
+      }
+    } catch { /* ignore parse errors, fall back to extension-based lookup */ }
+  }
+
+  function getPartContentType(partName: string): string {
+    // Check Override first
+    if (contentTypeMap[partName]) return contentTypeMap[partName];
+    // Check Default by extension
+    const ext = partName.split(".").pop()?.toLowerCase() ?? "";
+    if (contentTypeMap[`*.${ext}`]) return contentTypeMap[`*.${ext}`];
+    // Fall back to static map
+    return getContentType(partName);
+  }
+
   // 3. Compute per-part digests
   const partNames = Object.keys(zip.files).filter(
-    n => !n.startsWith("_xmlsignatures/") && !n.endsWith("/") && !n.endsWith(".sigs")
+    n => !n.startsWith("_xmlsignatures/") &&
+         !n.endsWith("/") &&
+         !n.endsWith(".sigs") &&
+         // ECMA-376 Rule M12.4: [Content_Types].xml is a package-level item, NOT a part.
+         // It must NOT be referenced in the Manifest.
+         n !== "[Content_Types].xml"
   );
 
-  const manifestRefs:       string[] = [];
-  const signedInfoPartRefs: string[] = [];
+  const manifestRefs: string[] = [];
 
   for (const name of partNames) {
     const rawBytes = await zip.files[name].async("nodebuffer");
-    const ct       = getContentType(name);
+    const ct       = getPartContentType(name);
     const uri      = `/${name}?ContentType=${encodeURIComponent(ct)}`;
 
     let digestBytes: Buffer;
@@ -259,10 +362,37 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
 
     if (name.endsWith(".rels")) {
       // Relationship parts: RelationshipTransform + C14N
-      digestBytes = canonicalizeXmlBytes(rawBytes);
+      // Per ECMA-376 §12.2.4.25-26:
+      // 1. Parse the .rels to find all Relationship Type values
+      // 2. Build RelationshipTransform with SourceType children
+      // 3. Apply the filter BEFORE computing the digest (critical!)
+      let relSourceTypes: string[] = [];
+      try {
+        const relsStr = rawBytes.toString("utf-8");
+        // Extract Type attributes from Relationship elements only (not xmlns)
+        const typeMatches = relsStr.matchAll(/<Relationship[^>]+Type="([^"]+)"/g);
+        for (const m of typeMatches) {
+          if (!relSourceTypes.includes(m[1])) {
+            relSourceTypes.push(m[1]);
+          }
+        }
+      } catch { /* ignore parse errors */ }
+
+      // Build RelationshipTransform with SourceType children for each relationship type
+      const relTransformChildren = relSourceTypes.length > 0
+        ? relSourceTypes.map(t =>
+            `<pds:RelationshipsGroupReference SourceType="${t}" xmlns:pds="${NS_OPC_DIGSIG}"/>`
+          ).join("")
+        : ""; // empty means sign all relationships
+
+      // CRITICAL: Apply the RelationshipTransform filter BEFORE computing the digest.
+      // The digest must be computed on the FILTERED + C14N'd content, not the raw bytes.
+      digestBytes = applyRelationshipTransform(rawBytes, relSourceTypes);
       transforms  = (
         `<Transforms>` +
-        `<Transform Algorithm="${NS_REL_TRANSFORM}"/>` +
+        `<Transform Algorithm="${NS_REL_TRANSFORM}">` +
+        relTransformChildren +
+        `</Transform>` +
         `<Transform Algorithm="${NS_C14N}"/>` +
         `</Transforms>`
       );
@@ -286,7 +416,6 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
       `</Reference>`
     );
     manifestRefs.push(ref);
-    signedInfoPartRefs.push(ref);
   }
 
   // 4. Build idPackageObject
@@ -339,12 +468,14 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
   const officeObjectDigest  = sha256b64(canonicalizeXmlBytes(Buffer.from(officeObjectXml, "utf-8")));
 
   // 7. Build SignedInfo
-  // Contains: all part references + idPackageObject ref + idOfficeObject ref
+  // ECMA-376 §12.2.4.3: SignedInfo shall contain EXACTLY ONE reference to the
+  // package-specific Object element (#idPackageObject). Part digests belong ONLY
+  // in the Manifest inside idPackageObject, NOT in SignedInfo.
+  // We also include #idOfficeObject for Word compatibility (Office-specific Object).
   const signedInfoXml = (
     `<SignedInfo xmlns="${NS_XMLDSIG}">` +
     `<CanonicalizationMethod Algorithm="${NS_C14N}"/>` +
     `<SignatureMethod Algorithm="${NS_RSA_SHA256}"/>` +
-    signedInfoPartRefs.join("") +
     `<Reference URI="#idPackageObject" Type="${NS_XMLDSIG}Object">` +
     `<Transforms><Transform Algorithm="${NS_C14N}"/></Transforms>` +
     `<DigestMethod Algorithm="${NS_SHA256}"/>` +
