@@ -33,6 +33,14 @@ const NS_C14N          = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 const NS_SHA256        = "http://www.w3.org/2001/04/xmlenc#sha256";
 const NS_RSA_SHA256    = "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
 const NS_REL_TRANSFORM = "http://schemas.openxmlformats.org/package/2006/RelationshipTransform";
+const NS_XADES         = "http://uri.etsi.org/01903/v1.3.2#";
+
+// Default TSA servers (tried in order, first success wins)
+const DEFAULT_TSA_URLS = [
+  "https://freetsa.org/tsr",
+  "http://timestamp.sectigo.com",
+  "http://timestamp.digicert.com",
+];
 
 export interface OoxmlSignOptions {
   docxBuffer:      Buffer;
@@ -57,17 +65,20 @@ export interface OoxmlSignResult {
 }
 
 export interface OoxmlVerifyResult {
-  valid:         boolean;
-  integrityOk:   boolean;
-  signerName:    string;
-  certSerial:    string;
-  certSubject:   string;
-  certIssuer:    string;
-  certNotBefore: Date | null;
-  certNotAfter:  Date | null;
-  certExpired:   boolean;
-  signingTime:   string | null;
-  errors:        string[];
+  valid:             boolean;
+  integrityOk:       boolean;
+  signerName:        string;
+  certSerial:        string;
+  certSubject:       string;
+  certIssuer:        string;
+  certNotBefore:     Date | null;
+  certNotAfter:      Date | null;
+  certExpired:       boolean;
+  signingTime:       string | null;
+  timestampPresent:  boolean;
+  timestampTime:     string | null;
+  timestampIssuer:   string | null;
+  errors:            string[];
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -139,39 +150,54 @@ function getContentType(name: string): string {
 
 // ── RFC 3161 TSA ─────────────────────────────────────────────────────────────
 
-async function requestTsa(signatureBytes: Buffer, tsaUrl: string): Promise<Buffer | null> {
-  try {
-    const msgHash = crypto.createHash("sha256").update(signatureBytes).digest();
-    const sha256AlgId = Buffer.from([
-      0x30, 0x0d,
-      0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
-      0x05, 0x00,
-    ]);
-    const hashOctet = Buffer.concat([Buffer.from([0x04, msgHash.length]), msgHash]);
-    const msgImprintBody = Buffer.concat([sha256AlgId, hashOctet]);
-    const msgImprint = Buffer.concat([
-      Buffer.from([0x30]), derLen(msgImprintBody.length), msgImprintBody,
-    ]);
-    const version = Buffer.from([0x02, 0x01, 0x01]);
-    const certReq = Buffer.from([0x01, 0x01, 0xff]);
-    const body    = Buffer.concat([version, msgImprint, certReq]);
-    const tsaReq  = Buffer.concat([Buffer.from([0x30]), derLen(body.length), body]);
+async function requestTsa(signatureBytes: Buffer, tsaUrl?: string): Promise<Buffer | null> {
+  const urls = tsaUrl ? [tsaUrl, ...DEFAULT_TSA_URLS] : DEFAULT_TSA_URLS;
+  for (const url of urls) {
+    try {
+      const msgHash = crypto.createHash("sha256").update(signatureBytes).digest();
+      // SHA-256 AlgorithmIdentifier: OID 2.16.840.1.101.3.4.2.1 with NULL params
+      const sha256AlgId = Buffer.from([
+        0x30, 0x0d,
+        0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01,
+        0x05, 0x00,
+      ]);
+      const hashOctet = Buffer.concat([Buffer.from([0x04, msgHash.length]), msgHash]);
+      const msgImprintBody = Buffer.concat([sha256AlgId, hashOctet]);
+      const msgImprint = Buffer.concat([
+        Buffer.from([0x30]), derLen(msgImprintBody.length), msgImprintBody,
+      ]);
+      const version = Buffer.from([0x02, 0x01, 0x01]);
+      const certReq = Buffer.from([0x01, 0x01, 0xff]);
+      const body    = Buffer.concat([version, msgImprint, certReq]);
+      const tsaReq  = Buffer.concat([Buffer.from([0x30]), derLen(body.length), body]);
 
-    const { default: fetch } = await import("node-fetch");
-    const resp = await (fetch as any)(tsaUrl, {
-      method:  "POST",
-      headers: { "Content-Type": "application/timestamp-query" },
-      body:    tsaReq,
-      signal:  AbortSignal.timeout(8000),
-    });
-    if (!resp.ok) return null;
-    const response = Buffer.from(await resp.arrayBuffer());
-    const idx = response.indexOf(0x30, 5);
-    if (idx > 0) return response.slice(idx);
-    return null;
-  } catch {
-    return null;
+      const resp = await fetch(url, {
+        method:  "POST",
+        headers: { "Content-Type": "application/timestamp-query" },
+        body:    tsaReq,
+        signal:  AbortSignal.timeout(10000),
+      });
+      if (!resp.ok) continue;
+      const response = Buffer.from(await resp.arrayBuffer());
+      // TimeStampResp is a SEQUENCE; find the ContentInfo (TimeStampToken) inside
+      // Status is first element; TimeStampToken starts at the second SEQUENCE
+      let idx = 2; // skip outer SEQUENCE tag+len
+      // skip PKIStatusInfo
+      if (response[idx] === 0x30) {
+        const statusLen = response[idx + 1] < 0x80 ? response[idx + 1] : 0;
+        idx += 2 + statusLen;
+      }
+      if (idx < response.length && response[idx] === 0x30) {
+        return response.slice(idx);
+      }
+      // Fallback: find first nested SEQUENCE after offset 5
+      const fallbackIdx = response.indexOf(0x30, 5);
+      if (fallbackIdx > 0) return response.slice(fallbackIdx);
+    } catch {
+      // try next TSA
+    }
   }
+  return null;
 }
 
 function derLen(n: number): Buffer {
@@ -353,25 +379,27 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
     `</KeyInfo>`
   );
 
-  // 10. Optional RFC 3161 TSA timestamp
+  // 10. RFC 3161 TSA timestamp (always attempted — use tsaUrl override or DEFAULT_TSA_URLS)
   let unsignedPropsXml = "";
   let timestamped      = false;
-  if (tsaUrl) {
-    const tsaToken = await requestTsa(signatureBytes, tsaUrl);
-    if (tsaToken) {
-      timestamped = true;
-      unsignedPropsXml = (
-        `<Object xmlns="${NS_XMLDSIG}">` +
-        `<UnsignedProperties xmlns="http://uri.etsi.org/01903/v1.3.2#">` +
-        `<UnsignedSignatureProperties>` +
-        `<SignatureTimeStamp>` +
-        `<EncapsulatedTimeStamp>${tsaToken.toString("base64")}</EncapsulatedTimeStamp>` +
-        `</SignatureTimeStamp>` +
-        `</UnsignedSignatureProperties>` +
-        `</UnsignedProperties>` +
-        `</Object>`
-      );
-    }
+  const tsaToken = await requestTsa(signatureBytes, tsaUrl);
+  if (tsaToken) {
+    timestamped = true;
+    // XAdES-T: embed TimeStampToken as UnsignedSignatureProperties/SignatureTimeStamp
+    // The <EncapsulatedTimeStamp> contains the full DER-encoded TimeStampToken (CMS ContentInfo)
+    unsignedPropsXml = (
+      `<Object Id="idXadesObject" xmlns="${NS_XMLDSIG}" xmlns:xades="${NS_XADES}">` +
+      `<xades:QualifyingProperties Target="#idPackageSignature" xmlns:xades="${NS_XADES}">` +
+      `<xades:UnsignedProperties>` +
+      `<xades:UnsignedSignatureProperties>` +
+      `<xades:SignatureTimeStamp Id="idSignatureTimeStamp">` +
+      `<xades:EncapsulatedTimeStamp Encoding="http://uri.etsi.org/01903/v1.2.2#DER">${tsaToken.toString("base64")}</xades:EncapsulatedTimeStamp>` +
+      `</xades:SignatureTimeStamp>` +
+      `</xades:UnsignedSignatureProperties>` +
+      `</xades:UnsignedProperties>` +
+      `</xades:QualifyingProperties>` +
+      `</Object>`
+    );
   }
 
   // 11. Assemble sig1.xml
@@ -482,7 +510,9 @@ export async function verifyDocx(docxBuffer: Buffer): Promise<OoxmlVerifyResult>
     valid: false, integrityOk: false,
     signerName: "", certSerial: "", certSubject: "", certIssuer: "",
     certNotBefore: null, certNotAfter: null, certExpired: false,
-    signingTime: null, errors,
+    signingTime: null,
+    timestampPresent: false, timestampTime: null, timestampIssuer: null,
+    errors,
   };
 
   try {
@@ -533,8 +563,67 @@ export async function verifyDocx(docxBuffer: Buffer): Promise<OoxmlVerifyResult>
       result.integrityOk = false;
     }
 
+    // Extract signing time from OPC SignatureTime
     const stMatch = sigXml.match(/<(?:[\w]+:)?Value>([^<]+)<\/(?:[\w]+:)?Value>/);
     if (stMatch) result.signingTime = stMatch[1];
+
+    // ── Detect embedded RFC 3161 timestamp (XAdES-T) ─────────────────────────
+    // Look for <xades:EncapsulatedTimeStamp> or <EncapsulatedTimeStamp>
+    const tstMatch = sigXml.match(
+      /<(?:[\w]+:)?EncapsulatedTimeStamp[^>]*>([\s\S]+?)<\/(?:[\w]+:)?EncapsulatedTimeStamp>/
+    );
+    if (tstMatch) {
+      result.timestampPresent = true;
+      try {
+        // Parse the DER-encoded TimeStampToken (CMS ContentInfo wrapping TSTInfo)
+        const tstDer  = Buffer.from(tstMatch[1].replace(/\s/g, ""), "base64");
+        const tstAsn1 = forge.asn1.fromDer(forge.util.createBuffer(tstDer.toString("binary")));
+        // ContentInfo: SEQUENCE { OID, [0] EXPLICIT ANY }
+        // SignedData: SEQUENCE { version, digestAlgorithms, encapContentInfo, [0] certs, signerInfos }
+        // TSTInfo: SEQUENCE { version, policy, messageImprint, serialNumber, genTime, ... }
+        // Navigate: ContentInfo.content[1] -> SignedData -> encapContentInfo.eContent -> TSTInfo
+        const contentInfo = tstAsn1;
+        if (contentInfo.value && Array.isArray(contentInfo.value) && contentInfo.value.length >= 2) {
+          const signedDataWrapper = contentInfo.value[1];
+          if (signedDataWrapper.value && Array.isArray(signedDataWrapper.value)) {
+            const signedData = signedDataWrapper.value[0];
+            if (signedData && Array.isArray(signedData.value) && signedData.value.length >= 3) {
+              // encapContentInfo is index 2: SEQUENCE { OID, [0] OCTET STRING }
+              const encapCI = signedData.value[2];
+              if (encapCI && Array.isArray(encapCI.value) && encapCI.value.length >= 2) {
+                const eContentWrapper = encapCI.value[1];
+                if (eContentWrapper && Array.isArray(eContentWrapper.value)) {
+                  const eContent = eContentWrapper.value[0];
+                  if (eContent) {
+                    const tstInfoAsn1 = forge.asn1.fromDer(
+                      forge.util.createBuffer(eContent.value as string)
+                    );
+                    if (Array.isArray(tstInfoAsn1.value) && tstInfoAsn1.value.length >= 5) {
+                      // genTime is at index 4: GeneralizedTime
+                      const genTime = tstInfoAsn1.value[4];
+                      if (genTime && typeof genTime.value === "string") {
+                        result.timestampTime = genTime.value;
+                      }
+                    }
+                  }
+                }
+              }
+              // Extract TSA certificate CN from certs if present (index 3, context [0])
+              if (signedData.value.length >= 4) {
+                const certsWrapper = signedData.value[3];
+                if (certsWrapper && Array.isArray(certsWrapper.value) && certsWrapper.value.length > 0) {
+                  try {
+                    const tsaCertAsn1 = certsWrapper.value[0];
+                    const tsaCert = forge.pki.certificateFromAsn1(tsaCertAsn1);
+                    result.timestampIssuer = getCN(tsaCert);
+                  } catch { /* ignore cert parse errors */ }
+                }
+              }
+            }
+          }
+        }
+      } catch { /* timestamp present but could not fully parse — still report as present */ }
+    }
 
     result.valid = result.integrityOk && !result.certExpired;
   } catch (e) {

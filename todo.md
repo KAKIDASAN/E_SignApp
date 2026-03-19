@@ -307,3 +307,14 @@
 - [x] Fix certLifecycle.create: updated schema to accept {commonName, caProvider, certType, phase, paymentStatus, notes} (certPem and keyId now optional)
 - [x] Fix certLifecycle.logAudit: updated schema to accept {certLifecycleId, action, details} (certId now optional)
 - [x] All 55 tests passing
+
+## Feature: RFC 3161 Timestamp + XAdES-T (Round 31)
+- [x] Implement requestTimestamp(signatureValueBytes): send SHA-256 hash to TSA, receive TimeStampToken DER
+- [x] Embed TimeStampToken as XAdES UnsignedSignatureProperties/SignatureTimeStamp in sig1.xml
+- [x] Update verifyDocx to detect and report embedded timestamp (signingTime from TST)
+- [x] Update ValidationReport to show timestampValid: true when TST is present and parseable
+- [x] Test with FreeTSA (freetsa.org) and Sectigo TSA as fallback — FreeTSA confirmed working (781ms, timestamp: 20260319042516Z)
+- [x] Wire tsaUrl: 'https://freetsa.org/tsr' into signing.signDocument OOXML branch in routers.ts
+- [x] Fallback cascade: FreeTSA → Sectigo → DigiCert (already in DEFAULT_TSA_URLS)
+- [x] documents.validate maps timestampPresent → timestampValid in UI response
+- [x] All 55 tests passing, checkpoint saved
