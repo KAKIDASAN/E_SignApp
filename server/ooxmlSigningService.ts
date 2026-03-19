@@ -57,17 +57,21 @@ export interface OoxmlSignResult {
 }
 
 export interface OoxmlVerifyResult {
-  valid:         boolean;
-  integrityOk:   boolean;
-  signerName:    string;
-  certSerial:    string;
-  certSubject:   string;
-  certIssuer:    string;
-  certNotBefore: Date | null;
-  certNotAfter:  Date | null;
-  certExpired:   boolean;
-  signingTime:   string | null;
-  errors:        string[];
+  valid:              boolean;
+  integrityOk:        boolean;
+  signerName:         string;
+  certSerial:         string;
+  certSubject:        string;
+  certIssuer:         string;
+  certNotBefore:      Date | null;
+  certNotAfter:       Date | null;
+  certExpired:        boolean;
+  signingTime:        string | null;
+  timestampPresent:   boolean;
+  timestampTime:      string | null;
+  timestampIssuer:    string | null;
+  xadesLevel:         string; // 'B' | 'T' | 'LT'
+  errors:             string[];
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -214,6 +218,24 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
   // 2. Open DOCX as ZIP
   const zip         = await JSZip.loadAsync(docxBuffer);
   const signingTime = new Date();
+
+  // 2b. Remove Compatibility Mode markers from word/settings.xml
+  //     Word shows "Compatibility Mode" when w:compat/w:compatSetting nodes are present.
+  //     Stripping them forces Word to open the document in full OOXML mode and show the Signatures pane.
+  const settingsFile = zip.files["word/settings.xml"];
+  if (settingsFile) {
+    try {
+      const settingsXml = (await settingsFile.async("string")) as string;
+      // Remove the entire <w:compat>...</w:compat> block (may span multiple lines)
+      const stripped = settingsXml
+        .replace(/<w:compat[\s\S]*?<\/w:compat>/gi, "")
+        .replace(/<w:compatSetting[^/]*/gi, "")
+        .replace(/<w:compatSetting[^>]*\/>/gi, "");
+      zip.file("word/settings.xml", stripped);
+    } catch {
+      // Non-fatal — proceed with original settings
+    }
+  }
 
   // 3. Compute per-part digests
   const partNames = Object.keys(zip.files).filter(
@@ -482,7 +504,10 @@ export async function verifyDocx(docxBuffer: Buffer): Promise<OoxmlVerifyResult>
     valid: false, integrityOk: false,
     signerName: "", certSerial: "", certSubject: "", certIssuer: "",
     certNotBefore: null, certNotAfter: null, certExpired: false,
-    signingTime: null, errors,
+    signingTime: null,
+    timestampPresent: false, timestampTime: null, timestampIssuer: null,
+    xadesLevel: 'B',
+    errors,
   };
 
   try {
@@ -516,6 +541,38 @@ export async function verifyDocx(docxBuffer: Buffer): Promise<OoxmlVerifyResult>
     result.certExpired   = new Date() > result.certNotAfter;
     if (result.certExpired) {
       errors.push(`Certificate expired on ${result.certNotAfter.toISOString()}`);
+    }
+    // Extract RFC 3161 timestamp from XAdES UnsignedSignatureProperties
+    const tstMatch = sigXml.match(/<[^:>]*:?EncapsulatedTimeStamp[^>]*>([^<]+)<\/[^:>]*:?EncapsulatedTimeStamp>/);
+    if (tstMatch) {
+      result.timestampPresent = true;
+      result.xadesLevel = 'T';
+      try {
+        // Parse the DER-encoded TimeStampToken to extract the genTime
+        const tstDer = Buffer.from(tstMatch[1].replace(/\s/g, ''), 'base64');
+        // genTime is a GeneralizedTime string in the TSTInfo structure
+        // Search for the pattern in the raw DER bytes (ASN.1 GeneralizedTime = tag 0x18)
+        const tstStr = tstDer.toString('binary');
+        const genTimeMatch = tstStr.match(/\x18([\x0e-\x1f])([0-9]{14,15}Z?)/);
+        if (genTimeMatch) {
+          const raw = genTimeMatch[2];
+          // Parse YYYYMMDDHHMMSSZ
+          const y = raw.slice(0,4), mo = raw.slice(4,6), d = raw.slice(6,8);
+          const h = raw.slice(8,10), mi = raw.slice(10,12), s = raw.slice(12,14);
+          result.timestampTime = `${y}-${mo}-${d}T${h}:${mi}:${s}Z`;
+        } else {
+          result.timestampTime = 'Embedded (time unparseable)';
+        }
+        // Try to extract TSA issuer CN from the token
+        const issuerMatch = tstStr.match(/FreeTSA|Sectigo|DigiCert|GlobalSign|Comodo|HARICA/);
+        result.timestampIssuer = issuerMatch ? issuerMatch[0] + ' TSA' : 'RFC 3161 TSA';
+      } catch {
+        result.timestampTime = 'Embedded';
+        result.timestampIssuer = 'RFC 3161 TSA';
+      }
+    } else {
+      result.timestampPresent = false;
+      result.xadesLevel = 'B';
     }
 
     const siMatch = sigXml.match(/<SignedInfo[\s\S]*?<\/SignedInfo>/);

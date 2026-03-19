@@ -334,3 +334,12 @@
 - [x] Fix: pkiStatus 'active' → 'provisioned' check for the Active badge
 - [x] Fix: Added jobTitle display in each staff member dropdown item
 - [x] All 55 tests pass
+
+## Round 37: Fix DOCX Compatibility Mode + Show Signature Data in UI
+- [x] Diagnose: Compatibility Mode comes from the uploaded document's word/settings.xml having <w:compat> block
+- [x] Fix: ooxmlSigningService.ts now strips <w:compat>...</w:compat> from word/settings.xml before signing
+- [x] Fix: OoxmlVerifyResult extended with timestampPresent, timestampTime, timestampIssuer, xadesLevel fields
+- [x] Fix: verifyDocx now parses RFC 3161 TST DER to extract genTime and TSA issuer name
+- [x] Add: DOCX Signature Details panel in ValidationWorkflow (signer, signing time, issuer, serial, validity, TSA)
+- [x] Add: Word Signatures Pane instructions note in the panel
+- [x] All 55 tests pass

@@ -15,7 +15,8 @@ import { Link } from "wouter";
 import {
   Upload, Search, Shield, CheckCircle2, XCircle, AlertTriangle,
   Clock, FileText, Lock, Key, Fingerprint, Globe, ArrowRight,
-  BarChart2, BookOpen, Zap, RefreshCw
+  BarChart2, BookOpen, Zap, RefreshCw, Award, User, Calendar,
+  Building2, Hash, Info
 } from "lucide-react";
 
 // ─── Stage definitions ────────────────────────────────────────────────────────
@@ -376,6 +377,106 @@ export default function ValidationWorkflow() {
                 </Card>
               </HelpNode>
             </div>
+
+            {/* DOCX Signature Details Panel — shown when file is .docx and result has signer info */}
+            {file?.name.toLowerCase().endsWith(".docx") && validationResult?.signerName && (
+              <HelpNode
+                id="vw-docx-details"
+                title="OOXML Digital Signature Details"
+                description="Detailed information extracted from the OOXML digital signature embedded inside the .docx file. Shows the signer identity, certificate details, XAdES level (B = basic, T = with RFC 3161 timestamp, LT = long-term with certificate chain embedded), and signing time. The XAdES-T level means an RFC 3161 timestamp was embedded at signing time, proving the signature existed before the timestamp was issued."
+                standard="ECMA-376 §12 / ETSI EN 319 132 / RFC 3161"
+                category="signature"
+              >
+                <Card className="border-blue-200 bg-blue-50/40">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm font-semibold text-blue-800 flex items-center gap-2">
+                      <Award className="w-4 h-4 text-blue-600" />
+                      OOXML Digital Signature Details
+                      <Badge className="ml-auto bg-blue-600 text-white text-xs">
+                        XAdES-{(validationResult.rawReport as Record<string,unknown> | null)?.signatures
+                          ? ((validationResult.rawReport as Record<string,unknown>).signatures as Array<Record<string,unknown>>)?.[0]?.xadesLevel as string ?? 'B'
+                          : (validationResult.timestampValid ? 'T' : 'B')}
+                      </Badge>
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {/* Signer */}
+                      <div className="flex items-start gap-2">
+                        <User className="w-4 h-4 text-blue-500 mt-0.5 shrink-0" />
+                        <div>
+                          <p className="text-xs text-slate-500">Signer Name</p>
+                          <p className="text-sm font-semibold text-slate-800">{validationResult.signerName as string}</p>
+                        </div>
+                      </div>
+                      {/* Signing Time */}
+                      {validationResult.timestampTime && (
+                        <div className="flex items-start gap-2">
+                          <Calendar className="w-4 h-4 text-blue-500 mt-0.5 shrink-0" />
+                          <div>
+                            <p className="text-xs text-slate-500">Signing Time (RFC 3161)</p>
+                            <p className="text-sm font-semibold text-slate-800">
+                              {new Date(validationResult.timestampTime as string).toLocaleString()}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                      {/* Issuer */}
+                      {validationResult.issuerName && (
+                        <div className="flex items-start gap-2">
+                          <Building2 className="w-4 h-4 text-blue-500 mt-0.5 shrink-0" />
+                          <div>
+                            <p className="text-xs text-slate-500">Certificate Issuer</p>
+                            <p className="text-sm font-semibold text-slate-800 break-all">{validationResult.issuerName as string}</p>
+                          </div>
+                        </div>
+                      )}
+                      {/* Serial */}
+                      {validationResult.serialNumber && (
+                        <div className="flex items-start gap-2">
+                          <Hash className="w-4 h-4 text-blue-500 mt-0.5 shrink-0" />
+                          <div>
+                            <p className="text-xs text-slate-500">Certificate Serial</p>
+                            <p className="text-xs font-mono text-slate-700 break-all">{validationResult.serialNumber as string}</p>
+                          </div>
+                        </div>
+                      )}
+                      {/* Valid From/To */}
+                      {validationResult.validFrom && (
+                        <div className="flex items-start gap-2">
+                          <Clock className="w-4 h-4 text-blue-500 mt-0.5 shrink-0" />
+                          <div>
+                            <p className="text-xs text-slate-500">Certificate Validity</p>
+                            <p className="text-xs text-slate-700">
+                              {new Date(validationResult.validFrom as string).toLocaleDateString()}
+                              {" → "}
+                              {validationResult.validTo ? new Date(validationResult.validTo as string).toLocaleDateString() : "—"}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                      {/* TSA Name */}
+                      {validationResult.tsaName && (
+                        <div className="flex items-start gap-2">
+                          <Globe className="w-4 h-4 text-blue-500 mt-0.5 shrink-0" />
+                          <div>
+                            <p className="text-xs text-slate-500">Timestamp Authority</p>
+                            <p className="text-sm font-semibold text-slate-800">{validationResult.tsaName as string}</p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    {/* Word Compatibility Note */}
+                    <div className="flex items-start gap-2 p-2 bg-amber-50 border border-amber-200 rounded-md">
+                      <Info className="w-4 h-4 text-amber-500 mt-0.5 shrink-0" />
+                      <p className="text-xs text-amber-700">
+                        <strong>Word Signatures Pane:</strong> Open the signed .docx in Microsoft Word → File → Info → Protect Document → View Signatures. The signature will appear there. If Word shows "Compatibility Mode", click <strong>Convert</strong> first — this upgrades the document to full OOXML format and enables the Signatures pane.
+                      </p>
+                    </div>
+                  </CardContent>
+                </Card>
+              </HelpNode>
+            )}
 
             {/* Risk Score */}
             {(validationResult.riskScore as object | null | undefined) && (
