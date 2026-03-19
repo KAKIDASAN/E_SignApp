@@ -320,3 +320,17 @@
 - [x] Fix: Added 'Sign' action button per row in DocumentHistory (hover-visible, purple, links to /sign)
 - [x] Fix: Added 'Sign Document' button to ValidationResult page header actions
 - [x] Build passes (2,777 modules), all 55 tests pass
+
+## Round 36: Seed Staff + Fix Staff Dropdown
+- [ ] Inspect staffMembers table schema and listByDepartment procedure
+- [ ] Seed realistic staff members across departments (Executive, Finance, HR, IT, Legal, Operations, Medical) with PKI certificates
+- [ ] Fix Staff Member dropdown in SignDocument Step 2 to load correctly
+- [ ] All tests pass, checkpoint saved
+
+## Round 36: Fix Staff Certificate Dropdown in SigningWorkflow Step 2
+- [x] Diagnose: staffList typed as { staffName } but API returns { fullName } — dropdown rendered blank
+- [x] Database already has 53 staff members across 10 departments, all provisioned (no seeding needed)
+- [x] Fix: staffName → fullName in SigningWorkflow Step 2 dropdown render + setState
+- [x] Fix: pkiStatus 'active' → 'provisioned' check for the Active badge
+- [x] Fix: Added jobTitle display in each staff member dropdown item
+- [x] All 55 tests pass

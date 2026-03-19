@@ -1,0 +1,60 @@
+{
+  "query": "SELECT department, COUNT(*) as count, SUM(CASE WHEN pkiStatus = 'provisioned' THEN 1 ELSE 0 END) as provisioned FROM staffMembers GROUP BY department ORDER BY department;",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute SELECT department, COUNT(*) as count, SUM(CASE WHEN pkiStatus = 'provisioned' THEN 1 ELSE 0 END) as provisioned FROM staffMembers GROUP BY department ORDER BY department;",
+  "rows": [
+    {
+      "department": "Engineering",
+      "count": "6",
+      "provisioned": "6"
+    },
+    {
+      "department": "Executive",
+      "count": "5",
+      "provisioned": "5"
+    },
+    {
+      "department": "Finance",
+      "count": "5",
+      "provisioned": "5"
+    },
+    {
+      "department": "Human Resources",
+      "count": "5",
+      "provisioned": "5"
+    },
+    {
+      "department": "Information Technology",
+      "count": "6",
+      "provisioned": "6"
+    },
+    {
+      "department": "Legal",
+      "count": "5",
+      "provisioned": "5"
+    },
+    {
+      "department": "Marketing",
+      "count": "5",
+      "provisioned": "5"
+    },
+    {
+      "department": "Operations",
+      "count": "6",
+      "provisioned": "6"
+    },
+    {
+      "department": "Sales",
+      "count": "5",
+      "provisioned": "5"
+    },
+    {
+      "department": "Security",
+      "count": "5",
+      "provisioned": "5"
+    }
+  ],
+  "messages": [],
+  "stdout": "department\tcount\tprovisioned\nEngineering\t6\t6\nExecutive\t5\t5\nFinance\t5\t5\nHuman Resources\t5\t5\nInformation Technology\t6\t6\nLegal\t5\t5\nMarketing\t5\t5\nOperations\t6\t6\nSales\t5\t5\nSecurity\t5\t5\n",
+  "stderr": "",
+  "execution_time_ms": 1950
+}

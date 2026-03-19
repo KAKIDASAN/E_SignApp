@@ -1,0 +1,60 @@
+{
+  "query": "SELECT id, staffId, fullName, email, department, jobTitle, pkiStatus, certSerial FROM staffMembers WHERE department = 'Executive' ORDER BY fullName;",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute SELECT id, staffId, fullName, email, department, jobTitle, pkiStatus, certSerial FROM staffMembers WHERE department = 'Executive' ORDER BY fullName;",
+  "rows": [
+    {
+      "id": "1",
+      "staffId": "EMP-0001",
+      "fullName": "Ahmed Al-Rashidi",
+      "email": "ahmed.alrashidi@pihqatar.com",
+      "department": "Executive",
+      "jobTitle": "Chief Executive Officer",
+      "pkiStatus": "provisioned",
+      "certSerial": "2E67839F3ABC13AC"
+    },
+    {
+      "id": "2",
+      "staffId": "EMP-0002",
+      "fullName": "Fatima Al-Mansoori",
+      "email": "fatima.almansoori@pihqatar.com",
+      "department": "Executive",
+      "jobTitle": "Chief Operating Officer",
+      "pkiStatus": "provisioned",
+      "certSerial": "C0BEA00CF86BEB06"
+    },
+    {
+      "id": "3",
+      "staffId": "EMP-0003",
+      "fullName": "Khalid Al-Thani",
+      "email": "khalid.althani@pihqatar.com",
+      "department": "Executive",
+      "jobTitle": "Chief Financial Officer",
+      "pkiStatus": "provisioned",
+      "certSerial": "BDA2FC1B400B85B3"
+    },
+    {
+      "id": "4",
+      "staffId": "EMP-0004",
+      "fullName": "Maryam Hassan",
+      "email": "maryam.hassan@pihqatar.com",
+      "department": "Executive",
+      "jobTitle": "Chief Technology Officer",
+      "pkiStatus": "provisioned",
+      "certSerial": "8D90861750A78C0C"
+    },
+    {
+      "id": "5",
+      "staffId": "EMP-0005",
+      "fullName": "Omar Al-Kuwari",
+      "email": "omar.alkuwari@pihqatar.com",
+      "department": "Executive",
+      "jobTitle": "Chief Legal Officer",
+      "pkiStatus": "provisioned",
+      "certSerial": "9D188AB45CAFBB43"
+    }
+  ],
+  "messages": [],
+  "stdout": "id\tstaffId\tfullName\temail\tdepartment\tjobTitle\tpkiStatus\tcertSerial\n1\tEMP-0001\tAhmed Al-Rashidi\tahmed.alrashidi@pihqatar.com\tExecutive\tChief Executive Officer\tprovisioned\t2E67839F3ABC13AC\n2\tEMP-0002\tFatima Al-Mansoori\tfatima.almansoori@pihqatar.com\tExecutive\tChief Operating Officer\tprovisioned\tC0BEA00CF86BEB06\n3\tEMP-0003\tKhalid Al-Thani\tkhalid.althani@pihqatar.com\tExecutive\tChief Financial Officer\tprovisioned\tBDA2FC1B400B85B3\n4\tEMP-0004\tMaryam Hassan\tmaryam.hassan@pihqatar.com\tExecutive\tChief Technology Officer\tprovisioned\t8D90861750A78C0C\n5\tEMP-0005\tOmar Al-Kuwari\tomar.alkuwari@pihqatar.com\tExecutive\tChief Legal Officer\tprovisioned\t9D188AB45CAFBB43\n",
+  "stderr": "",
+  "execution_time_ms": 1655
+}

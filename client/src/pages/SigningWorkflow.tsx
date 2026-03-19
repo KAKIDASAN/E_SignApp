@@ -317,7 +317,7 @@ function Step2({ state, setState }: { state: StepState; setState: (s: Partial<St
   );
 
   const depts: string[] = (deptsQuery.data as string[] | undefined) ?? [];
-  const staffList = (staffQuery.data as { id: number; staffName: string; pkiStatus: string }[] | undefined) ?? [];
+  const staffList = (staffQuery.data as { id: number; fullName: string; jobTitle?: string | null; pkiStatus: string }[] | undefined) ?? [];
   const cert = certQuery.data as {
     commonName: string; email: string; organization: string; orgUnit: string;
     country: string; state: string; locality: string;
@@ -451,17 +451,18 @@ function Step2({ state, setState }: { state: StepState; setState: (s: Partial<St
                       value={state.staffMemberId?.toString() ?? ""}
                       onValueChange={(v) => {
                         const m = staffList.find((s: { id: number }) => s.id.toString() === v);
-                        setState({ staffMemberId: Number(v), staffMemberName: m?.staffName ?? "" });
+                        setState({ staffMemberId: Number(v), staffMemberName: (m as any)?.fullName ?? "" });
                       }}
                     >
                       <SelectTrigger className="bg-slate-800 border-slate-700 text-slate-200 text-xs h-8">
                         <SelectValue placeholder="Select staff member…" />
                       </SelectTrigger>
                       <SelectContent className="bg-slate-800 border-slate-700">
-                        {staffList.map((s: { id: number; staffName: string; pkiStatus: string }) => (
+                        {staffList.map((s: { id: number; fullName: string; jobTitle?: string | null; pkiStatus: string }) => (
                           <SelectItem key={s.id} value={s.id.toString()} className="text-slate-200 text-xs">
-                            {s.staffName}
-                            {s.pkiStatus === "active" && <span className="ml-2 text-emerald-400 text-[10px]">● Active</span>}
+                            {s.fullName}
+                            {s.jobTitle && <span className="ml-1 text-slate-400 text-[10px]"> — {s.jobTitle}</span>}
+                            {s.pkiStatus === "provisioned" && <span className="ml-2 text-emerald-400 text-[10px]">● Active</span>}
                           </SelectItem>
                         ))}
                       </SelectContent>

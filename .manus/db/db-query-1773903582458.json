@@ -1,0 +1,50 @@
+{
+  "query": "SELECT id, fullName, department, pkiStatus, CASE WHEN certificatePem IS NULL THEN 'NULL' ELSE 'HAS_CERT' END as certStatus, CASE WHEN encryptedPrivateKey IS NULL THEN 'NULL' ELSE 'HAS_KEY' END as keyStatus FROM staffMembers WHERE department = 'Executive' ORDER BY fullName;",
+  "command": "mysql --batch --raw --column-names --default-character-set=utf8mb4 --host gateway02.us-east-1.prod.aws.tidbcloud.com --port 4000 --user 3AaNYbXczkrCh3a.d6762f8d7572 --database HZvbdyMQi2eb3s5fTygJzd --execute SELECT id, fullName, department, pkiStatus, CASE WHEN certificatePem IS NULL THEN 'NULL' ELSE 'HAS_CERT' END as certStatus, CASE WHEN encryptedPrivateKey IS NULL THEN 'NULL' ELSE 'HAS_KEY' END as keyStatus FROM staffMembers WHERE department = 'Executive' ORDER BY fullName;",
+  "rows": [
+    {
+      "id": "1",
+      "fullName": "Ahmed Al-Rashidi",
+      "department": "Executive",
+      "pkiStatus": "provisioned",
+      "certStatus": "HAS_CERT",
+      "keyStatus": "HAS_KEY"
+    },
+    {
+      "id": "2",
+      "fullName": "Fatima Al-Mansoori",
+      "department": "Executive",
+      "pkiStatus": "provisioned",
+      "certStatus": "HAS_CERT",
+      "keyStatus": "HAS_KEY"
+    },
+    {
+      "id": "3",
+      "fullName": "Khalid Al-Thani",
+      "department": "Executive",
+      "pkiStatus": "provisioned",
+      "certStatus": "HAS_CERT",
+      "keyStatus": "HAS_KEY"
+    },
+    {
+      "id": "4",
+      "fullName": "Maryam Hassan",
+      "department": "Executive",
+      "pkiStatus": "provisioned",
+      "certStatus": "HAS_CERT",
+      "keyStatus": "HAS_KEY"
+    },
+    {
+      "id": "5",
+      "fullName": "Omar Al-Kuwari",
+      "department": "Executive",
+      "pkiStatus": "provisioned",
+      "certStatus": "HAS_CERT",
+      "keyStatus": "HAS_KEY"
+    }
+  ],
+  "messages": [],
+  "stdout": "id\tfullName\tdepartment\tpkiStatus\tcertStatus\tkeyStatus\n1\tAhmed Al-Rashidi\tExecutive\tprovisioned\tHAS_CERT\tHAS_KEY\n2\tFatima Al-Mansoori\tExecutive\tprovisioned\tHAS_CERT\tHAS_KEY\n3\tKhalid Al-Thani\tExecutive\tprovisioned\tHAS_CERT\tHAS_KEY\n4\tMaryam Hassan\tExecutive\tprovisioned\tHAS_CERT\tHAS_KEY\n5\tOmar Al-Kuwari\tExecutive\tprovisioned\tHAS_CERT\tHAS_KEY\n",
+  "stderr": "",
+  "execution_time_ms": 1642
+}
