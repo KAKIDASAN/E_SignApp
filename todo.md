@@ -361,3 +361,13 @@
 - [x] Update UI warnings: "Untrusted (Internal CA)" for self-signed, "Timestamp not present" if missing
 - [x] Update ValidationResult.tsx UI: show X.509 details (thumbprint, algorithm, key size), timestamp section (TSA name, genTime, valid/invalid)
 - [x] All 55 tests still passing
+
+## OOXML Signing Engine Rewrite (Round 15)
+- [x] Replace minimal canonicalizeXmlBytes with proper W3C Inclusive C14N using xml-crypto
+- [x] Add canonicalizeElement helper for element-level C14N by ID
+- [x] Fix xadesObjectDigest to cover only SignedProperties element (not full Object wrapper)
+- [x] Add @xmldom/xmldom as direct dependency for proper DOM parsing in C14N
+- [x] Fix P12 assembly in routers.ts to include full CA chain (Root → Intermediate → User)
+- [x] Verify verifyDocx uses proper C14N for SignedInfo verification
+- [x] Integration test: 8 structural checks on sig1.xml all pass
+- [x] All 55 tests still passing

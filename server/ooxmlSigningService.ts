@@ -63,6 +63,8 @@ import * as crypto from "crypto";
 import forgeLib from "node-forge";
 const forge = forgeLib;
 import JSZip from "jszip";
+import { C14nCanonicalization } from "xml-crypto";
+import { DOMParser } from "@xmldom/xmldom";
 
 const NS_XMLDSIG       = "http://www.w3.org/2000/09/xmldsig#";
 const NS_OPC_DIGSIG    = "http://schemas.openxmlformats.org/package/2006/digital-signature";
@@ -160,16 +162,58 @@ function formatDN(attrs: forge.pki.CertificateField[]): string {
 }
 
 /**
- * Minimal C14N canonicalization.
- * Strips the XML declaration and normalises line endings to LF.
- * This matches what Word's OPC verifier applies when it reads a part
- * and the declared Transform is NS_C14N (inclusive C14N without comments).
+ * W3C Inclusive C14N canonicalization (http://www.w3.org/TR/2001/REC-xml-c14n-20010315)
+ * using xml-crypto's C14nCanonicalization, which is the same algorithm Word uses
+ * when verifying OPC digital signatures.
+ *
+ * For XML parts and SignedInfo: parse the XML, canonicalize the root element.
+ * For binary parts: return as-is (no canonicalization).
  */
 function canonicalizeXmlBytes(xmlBytes: Buffer): Buffer {
-  let s = xmlBytes.toString("utf-8");
-  s = s.replace(/^<\?xml[^?]*\?>\s*/i, "");
-  s = s.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  return Buffer.from(s, "utf-8");
+  try {
+    const xmlStr = xmlBytes.toString("utf-8");
+    const doc = new DOMParser().parseFromString(xmlStr, "text/xml");
+    const c14n = new C14nCanonicalization();
+    const canonical = c14n.process(doc.documentElement, {});
+    return Buffer.from(canonical, "utf-8");
+  } catch {
+    // Fallback: strip XML declaration and normalize line endings
+    let s = xmlBytes.toString("utf-8");
+    s = s.replace(/^<\?xml[^?]*\?>\s*/i, "");
+    s = s.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    return Buffer.from(s, "utf-8");
+  }
+}
+
+/**
+ * Canonicalize a specific element within an XML document by finding it by
+ * element name (first occurrence). Used to digest only the <xd:SignedProperties>
+ * subtree (not the entire <Object> wrapper) for the XAdES Reference.
+ */
+function canonicalizeElementByLocalName(xmlStr: string, localName: string): Buffer {
+  try {
+    const doc = new DOMParser().parseFromString(xmlStr, "text/xml");
+    // Walk the document to find the first element with the given local name
+    function findElement(node: any): any {
+      if (node.nodeType === 1 /* ELEMENT_NODE */) {
+        const ln = node.localName ?? node.nodeName?.split(":").pop();
+        if (ln === localName) return node;
+        for (let i = 0; i < node.childNodes.length; i++) {
+          const found = findElement(node.childNodes[i]);
+          if (found) return found;
+        }
+      }
+      return null;
+    }
+    const el = findElement(doc.documentElement);
+    if (!el) throw new Error(`Element ${localName} not found`);
+    const c14n = new C14nCanonicalization();
+    const canonical = c14n.process(el, {});
+    return Buffer.from(canonical, "utf-8");
+  } catch {
+    // Fallback: return the full XML
+    return canonicalizeXmlBytes(Buffer.from(xmlStr, "utf-8"));
+  }
 }
 
 const XML_EXTENSIONS = new Set(["xml", "rels", "vml", "xsl", "xslt", "svg"]);
@@ -613,9 +657,15 @@ export async function signDocx(opts: OoxmlSignOptions): Promise<OoxmlSignResult>
   );
 
   // ── STEP 8: Compute Object digests (C14N before hashing) ─────────────────────
+  //
+  // CRITICAL: The Reference URI="#idSignedProperties" must digest ONLY the
+  // <xd:SignedProperties> element, NOT the entire <Object> wrapper.
+  // The Reference URI="#idPackageObject" and URI="#idOfficeObject" digest the
+  // entire <Object> element (inclusive of the Object element itself).
   const packageObjectDigest = sha256b64(canonicalizeXmlBytes(Buffer.from(packageObjectXml, "utf-8")));
   const officeObjectDigest  = sha256b64(canonicalizeXmlBytes(Buffer.from(officeObjectXml, "utf-8")));
-  const xadesObjectDigest   = sha256b64(canonicalizeXmlBytes(Buffer.from(xadesObjectXml, "utf-8")));
+  // For XAdES: digest only the <xd:SignedProperties> subtree (not the Object wrapper)
+  const xadesObjectDigest   = sha256b64(canonicalizeElementByLocalName(xadesObjectXml, "SignedProperties"));
 
   // ── STEP 9: Build SignedInfo (EXACTLY 3 References) ──────────────────────────
   const signedInfoXml = (

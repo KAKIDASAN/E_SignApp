@@ -57,6 +57,7 @@
     "@trpc/client": "^11.6.0",
     "@trpc/react-query": "^11.6.0",
     "@trpc/server": "^11.6.0",
+    "@xmldom/xmldom": "^0.8.11",
     "adm-zip": "^0.5.16",
     "ai": "^6.0.38",
     "archiver": "^7.0.1",
