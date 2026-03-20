@@ -51,6 +51,7 @@ import {
   Webhook,
   Layers,
   UserCheck,
+  Server,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
@@ -78,6 +79,7 @@ const pkiMenuItems = [
 ];
 
 const signingMenuItems = [
+  { icon: Server,        label: "Staff Sign Portal", path: "/staff-sign-portal" },
   { icon: FileSignature, label: "Sign Document",    path: "/sign" },
   { icon: FileCheck,     label: "Signed Documents", path: "/signed-documents" },
   { icon: Layers,        label: "Bulk Signing",     path: "/bulk-signing" },

@@ -9,7 +9,7 @@ import { registerLocalAuthRoutes } from "./localAuth";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
-import { ensureAdminUser } from "../db";
+import { ensureAdminUser, ensurePowerHoldingCa } from "../db";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -71,6 +71,11 @@ async function startServer() {
       await ensureAdminUser();
     } catch (e) {
       console.error("[Auth] ensureAdminUser failed:", e);
+    }
+    try {
+      await ensurePowerHoldingCa();
+    } catch (e) {
+      console.error("[CA] ensurePowerHoldingCa failed:", e);
     }
   });
 }

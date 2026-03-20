@@ -391,6 +391,75 @@ export async function deleteCaEntry(id: number): Promise<void> {
   await db.update(caRegistry).set({ status: "revoked" }).where(eq(caRegistry.id, id));
 }
 
+/**
+ * Ensures the Power International Holding Root CA exists in the CA Registry.
+ * Called on server startup. Creates the CA if not already present.
+ */
+export async function ensurePowerHoldingCa(): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  try {
+    // Check if Power Holding CA already exists
+    const existing = await db.select().from(caRegistry)
+      .where(eq(caRegistry.name, "Power International Holding Root CA"))
+      .limit(1);
+    if (existing.length > 0) return; // Already exists
+
+    // Generate the Root CA certificate
+    const { createRootCa } = await import('./internalCaService.js');
+    const caResult = await createRootCa({
+      commonName: "Power International Holding Root CA",
+      organization: "Power International Holding",
+      country: "QA",
+      validityYears: 20,
+      keySize: 4096,
+    });
+
+    // Store in CA Registry
+    await db.insert(caRegistry).values({
+      name: "Power International Holding Root CA",
+      type: "root",
+      certPem: caResult.certPem,
+      encryptedPrivateKey: caResult.encryptedPrivateKey,
+      subject: caResult.subject,
+      serialNumber: caResult.serialNumber,
+      validFrom: caResult.validFrom,
+      validTo: caResult.validTo,
+      status: "active",
+    });
+
+    // Create Intermediate CA signed by Root
+    const { createIntermediateCa } = await import('./internalCaService.js');
+    const intResult = await createIntermediateCa(
+      {
+        commonName: "Power International Holding Signing CA",
+        organization: "Power International Holding",
+        country: "QA",
+        validityYears: 10,
+        keySize: 2048,
+      },
+      caResult.certPem,
+      caResult.encryptedPrivateKey
+    );
+
+    await db.insert(caRegistry).values({
+      name: "Power International Holding Signing CA",
+      type: "intermediate",
+      certPem: intResult.certPem,
+      encryptedPrivateKey: intResult.encryptedPrivateKey,
+      subject: intResult.subject,
+      serialNumber: intResult.serialNumber,
+      validFrom: intResult.validFrom,
+      validTo: intResult.validTo,
+      status: "active",
+    });
+
+    console.log("[CA] Power International Holding Root CA and Signing CA created successfully");
+  } catch (e: any) {
+    console.error("[CA] Failed to create Power Holding CA:", e?.message);
+  }
+}
+
 // ─── CSR Requests ─────────────────────────────────────────────────────────────
 
 export async function createCsrRequest(csr: InsertCsrRequest): Promise<number> {
@@ -1511,6 +1580,48 @@ export async function countStaffMembersTotal(): Promise<number> {
   try {
     const [rows] = await conn.execute(`SELECT COUNT(*) as cnt FROM staffMembers`);
     return Number((rows as any[])[0]?.cnt ?? 0);
+  } finally {
+    await conn.end();
+  }
+}
+
+// ─── Staff Member Key Retrieval (for server-side signing) ─────────────────────
+// Returns the encrypted private key and certificate PEM for a staff member by email.
+// This is used exclusively by the server-side signing endpoint — the key never leaves the server.
+export async function getStaffMemberSigningKey(email: string): Promise<{
+  staffId: string;
+  fullName: string;
+  email: string;
+  department: string | null;
+  jobTitle: string | null;
+  certificatePem: string;
+  encryptedPrivateKey: string;
+  pkiStatus: string;
+  certNotAfter: string | null;
+  fingerprint: string | null;
+} | null> {
+  const conn = await getRawPool();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT staffId, fullName, email, department, jobTitle,
+       certificatePem, encryptedPrivateKey, pkiStatus, certNotAfter, fingerprint
+       FROM staffMembers WHERE email = ? AND pkiStatus = 'provisioned' LIMIT 1`,
+      [email]
+    );
+    const row = (rows as any[])[0];
+    if (!row) return null;
+    return {
+      staffId: row.staffId,
+      fullName: row.fullName,
+      email: row.email,
+      department: row.department ?? null,
+      jobTitle: row.jobTitle ?? null,
+      certificatePem: row.certificatePem,
+      encryptedPrivateKey: row.encryptedPrivateKey,
+      pkiStatus: row.pkiStatus,
+      certNotAfter: row.certNotAfter ?? null,
+      fingerprint: row.fingerprint ?? null,
+    };
   } finally {
     await conn.end();
   }

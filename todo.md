@@ -371,3 +371,27 @@
 - [x] Verify verifyDocx uses proper C14N for SignedInfo verification
 - [x] Integration test: 8 structural checks on sig1.xml all pass
 - [x] All 55 tests still passing
+
+## Power Holding CA Integration (Round 16)
+- [ ] Add Power International Holding as a pre-configured CA in the CA Registry (Root CA + Intermediate CA)
+- [ ] Update internalCaService.ts to use Power Holding org details as default certificate subject
+- [ ] Update staff certificate provisioning to embed Power Holding org in cert subject (O, OU, L, ST, C)
+- [ ] Add Power Holding CA seed data in the database on server startup
+- [ ] Update CA Registry UI to show Power Holding as the active CA with logo/branding
+- [ ] Update Staff PKI Management to show "Issued by: Power International Holding CA" in cert details
+- [ ] All 55 tests still passing
+
+## Centralized Signing Server (No Private Key on PC)
+- [ ] Add email/password login for staff (alongside existing Manus OAuth)
+- [ ] Add staffLogin tRPC procedure: verify email+password hash, issue JWT session
+- [ ] Build /login page with email+password form (Power Holding branding)
+- [ ] Build /staff-portal page: staff see their certificate status and can sign documents
+- [ ] Ensure Sign Document page works with server-side key (no P12 upload required for provisioned staff)
+- [ ] Add "Sign with my certificate" button that uses the staff's server-stored key automatically
+
+## Centralized Signing Server (Missing Piece)
+- [ ] Add staffPki.signDocument procedure: load staff's encryptedPrivateKey from DB, decrypt, sign DOCX/PDF server-side with RFC 3161 TSA
+- [ ] Add staffPki.getMyCertificate procedure: staff see their own cert details (serial, expiry, fingerprint, issuer)
+- [ ] Build /staff-sign page: staff upload document, server signs with their stored key, download signed file
+- [ ] Add "Sign with My Certificate" button on Sign Document page (uses server-stored key, no P12 upload)
+- [ ] Add /staff-sign route to App.tsx and sidebar navigation

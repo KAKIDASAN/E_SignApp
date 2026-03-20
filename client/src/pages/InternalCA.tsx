@@ -84,9 +84,9 @@ function CertRow({ cert, onRevoke }: { cert: any; onRevoke: (id: string) => void
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function InternalCA() {
   const [activeTab, setActiveTab] = useState<"overview" | "issue" | "certs">("overview");
-  const [caName, setCaName] = useState("My Internal CA");
-  const [caOrg, setCaOrg] = useState("");
-  const [caCountry, setCaCountry] = useState("US");
+  const [caName, setCaName] = useState("Power International Holding Root CA");
+  const [caOrg, setCaOrg] = useState("Power International Holding");
+  const [caCountry, setCaCountry] = useState("QA");
   const [caKeyAlg, setCaKeyAlg] = useState<"RSA" | "EC">("RSA");
   const [caKeySize, setCaKeySize] = useState<2048 | 4096>(2048);
   const [caValidDays, setCaValidDays] = useState(3650);

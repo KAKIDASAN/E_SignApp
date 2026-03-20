@@ -46,6 +46,7 @@ import CSRGenerator from "@/pages/CSRGenerator";
 import StaffPKI from "@/pages/StaffPKI";
 import CAKeyAccessLog from "@/pages/CAKeyAccessLog";
 import StaffCertificates from "@/pages/StaffCertificates";
+import StaffSignPortal from "@/pages/StaffSignPortal";
 import SigningRules from "@/pages/SigningRules";
 import UniversalDocumentSigning from "@/pages/UniversalDocumentSigning";
 import ErrorLog from "@/pages/ErrorLog";
@@ -102,6 +103,7 @@ function Router() {
       <Route path="/staff-pki"><ProtectedRoute permission={PERMISSIONS.STAFF_PKI}><StaffPKI /></ProtectedRoute></Route>
       <Route path="/ca-key-access-log"><ProtectedRoute permission={PERMISSIONS.STAFF_PKI}><CAKeyAccessLog /></ProtectedRoute></Route>
       <Route path="/staff-certificates"><ProtectedRoute permission={PERMISSIONS.STAFF_PKI}><StaffCertificates /></ProtectedRoute></Route>
+      <Route path="/staff-sign-portal"><ProtectedRoute><StaffSignPortal /></ProtectedRoute></Route>
       <Route path="/signing-rules"><ProtectedRoute permission={PERMISSIONS.SIGNING_RULES}><SigningRules /></ProtectedRoute></Route>
       <Route path="/sign-documents"><ProtectedRoute permission={PERMISSIONS.SIGN_DOCUMENT}><UniversalDocumentSigning /></ProtectedRoute></Route>
       <Route path="/error-log"><ProtectedRoute permission={PERMISSIONS.SYSTEM_LOGS}><ErrorLog /></ProtectedRoute></Route>

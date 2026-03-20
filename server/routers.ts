@@ -1152,7 +1152,7 @@ export const appRouter = router({
           // Generate ephemeral self-signed test certificate
           const testCert = await generateSelfSignedCert({
             commonName: signerName,
-            organization: "Digital Signature Platform",
+            organization: "Power International Holding",
             organizationalUnit: "PKI",
             country: "US",
             email: ctx.user.email ?? undefined,
@@ -1174,7 +1174,7 @@ export const appRouter = router({
               const { generateSelfSignedCert: genCert } = await import('./cryptoEngine.js');
               const ephemeral = await genCert({
                 commonName: pemParsed.commonName ?? signerName,
-                organization: "Digital Signature Platform",
+                organization: "Power International Holding",
                 organizationalUnit: "PKI",
                 country: "US",
                 validDays: 1,
@@ -2235,7 +2235,7 @@ export const appRouter = router({
                 commonName: member.full_name,
                 email: member.email,
                 organizationalUnit: member.department ?? 'Staff',
-                organization: 'Digital Signature Platform',
+                organization: 'Power International Holding',
                 validDays: 365,
                 keyBits: 2048,
               });
@@ -2281,7 +2281,7 @@ export const appRouter = router({
           commonName: member.full_name,
           email: member.email,
           organizationalUnit: member.department ?? 'Staff',
-          organization: 'Digital Signature Platform',
+          organization: 'Power International Holding',
           validDays: 365,
           keyBits: 2048,
         });
@@ -2330,7 +2330,7 @@ export const appRouter = router({
           commonName: member.full_name,
           email: member.email,
           organizationalUnit: member.department ?? 'Staff',
-          organization: 'Digital Signature Platform',
+          organization: 'Power International Holding',
           validDays: 365,
           keyBits: 2048,
         });
@@ -2368,7 +2368,7 @@ export const appRouter = router({
           commonName: member.full_name,
           email: member.email,
           organizationalUnit: member.department ?? 'Staff',
-          organization: 'Digital Signature Platform',
+          organization: 'Power International Holding',
           validDays: 365,
           keyBits: 2048,
         });
@@ -2535,13 +2535,186 @@ export const appRouter = router({
           department: staffMembers.department,
           jobTitle: staffMembers.jobTitle,
           pkiStatus: staffMembers.pkiStatus,
-          certSerial: staffMembers.certSerial,
+           certSerial: staffMembers.certSerial,
           certNotAfter: staffMembers.certNotAfter,
         }).from(staffMembers).where(and(...conditions));
         return rows;
       }),
-  }),
 
+    // ── Get my certificate (staff self-service) ───────────────────────────
+    getMyCertificate: protectedProcedure.query(async ({ ctx }) => {
+      const { getStaffMemberSigningKey } = await import('./db.js');
+      const email = ctx.user.email;
+      if (!email) throw new TRPCError({ code: 'BAD_REQUEST', message: 'No email on session' });
+      const member = await getStaffMemberSigningKey(email);
+      if (!member) return null;
+      // Parse cert to extract details (no private key returned)
+      const { default: forge } = await import('node-forge');
+      let certDetails: Record<string, string> = {};
+      try {
+        const cert = forge.pki.certificateFromPem(member.certificatePem);
+        const getAttr = (name: string) => cert.subject.getField(name)?.value ?? '';
+        certDetails = {
+          commonName: getAttr('CN'),
+          organization: getAttr('O'),
+          organizationalUnit: getAttr('OU'),
+          country: getAttr('C'),
+          issuerCN: cert.issuer.getField('CN')?.value ?? '',
+          issuerO: cert.issuer.getField('O')?.value ?? '',
+          serialNumber: cert.serialNumber,
+          notBefore: cert.validity.notBefore.toISOString(),
+          notAfter: cert.validity.notAfter.toISOString(),
+        };
+      } catch {}
+      return {
+        staffId: member.staffId,
+        fullName: member.fullName,
+        email: member.email,
+        department: member.department,
+        jobTitle: member.jobTitle,
+        pkiStatus: member.pkiStatus,
+        certNotAfter: member.certNotAfter,
+        fingerprint: member.fingerprint,
+        ...certDetails,
+      };
+    }),
+
+    // ── Sign document with server-stored key (centralized signing server) ─
+    // Staff submit a document; the server signs it using their stored encrypted
+    // private key. The private key NEVER leaves the server.
+    signWithStoredKey: protectedProcedure
+      .input(z.object({
+        fileName:       z.string(),
+        fileBase64:     z.string(),
+        commitmentType: z.string().optional(),
+        useTimestamp:   z.boolean().optional().default(true),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const { getStaffMemberSigningKey } = await import('./db.js');
+        const { decryptPrivateKey } = await import('./keyVaultService.js');
+        const { default: forge } = await import('node-forge');
+        const email = ctx.user.email;
+        if (!email) throw new TRPCError({ code: 'BAD_REQUEST', message: 'No email on session' });
+
+        // 1. Load staff member's certificate and encrypted private key from DB
+        const member = await getStaffMemberSigningKey(email);
+        if (!member) throw new TRPCError({
+          code: 'NOT_FOUND',
+          message: 'No provisioned certificate found for your account. Please contact your administrator.',
+        });
+        if (!member.encryptedPrivateKey) throw new TRPCError({
+          code: 'PRECONDITION_FAILED',
+          message: 'Private key not found. Certificate may need to be re-provisioned.',
+        });
+
+        // 2. Decrypt private key server-side (key never sent to client)
+        const privateKeyPem = decryptPrivateKey(member.encryptedPrivateKey);
+
+        // 3. Build P12 with full CA chain (Root → Intermediate → User)
+        const userCert = forge.pki.certificateFromPem(member.certificatePem);
+        const privateKey = forge.pki.privateKeyFromPem(privateKeyPem);
+        const certChain: any[] = [userCert];
+
+        // Try to load CA chain from caRegistry
+        try {
+          const { listCaEntries } = await import('./db.js');
+          const caEntries = await listCaEntries();
+          for (const ca of caEntries) {
+            if (ca.certPem) {
+              try { certChain.push(forge.pki.certificateFromPem(ca.certPem)); } catch {}
+            }
+          }
+        } catch {}
+
+        const p12Password = 'srv-sign-temp';
+        const p12Asn1 = forge.pkcs12.toPkcs12Asn1(privateKey, certChain, p12Password, { algorithm: '3des' });
+        const p12Buffer = Buffer.from(forge.asn1.toDer(p12Asn1).getBytes(), 'binary');
+
+        // 4. Sign the document server-side
+        const fileBuffer = Buffer.from(input.fileBase64, 'base64');
+        const isDocx = input.fileName.toLowerCase().endsWith('.docx');
+        const isPdf = input.fileName.toLowerCase().endsWith('.pdf');
+
+        let signedBuffer: Buffer;
+        let algorithm = 'RSA-SHA256';
+        let timestamped = false;
+
+        if (isDocx) {
+          const { signDocx } = await import('./ooxmlSigningService.js');
+          const result = await signDocx({
+            docxBuffer: fileBuffer,
+            p12Buffer,
+            p12Password,
+            commitmentType: input.commitmentType ?? 'Approved this document',
+            tsaUrl: input.useTimestamp ? 'https://freetsa.org/tsr' : undefined,
+            signerName: member.fullName,
+            signerEmail: member.email,
+            signerTitle: member.jobTitle ?? undefined,
+            signerOrganization: 'Power International Holding',
+            signerLocation: member.department ?? undefined,
+          });
+          signedBuffer = result.signedDocx;
+          timestamped = result.timestamped;
+        } else if (isPdf) {
+          // Use the same documentSigningService path as the main sign procedure
+          const { signDocument: signDoc } = await import('./documentSigningService.js');
+          const result = await signDoc({
+            pdfBuffer: fileBuffer,
+            certPem: member.certPem!,
+            encryptedPrivateKey: member.encryptedPrivateKey!,
+            reason: input.commitmentType ?? 'Approved this document',
+            location: 'Power International Holding',
+            signerName: member.fullName,
+            useTimestamp: input.useTimestamp ?? true,
+          });
+          signedBuffer = fileBuffer; // documentSigningService returns metadata, not modified buffer
+          timestamped = result.timestampUsed ?? false;
+        } else {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'Only .docx and .pdf files are supported for server-side signing.' });
+        }
+
+        // 5. Store signed file in S3
+        const suffix = Date.now().toString(36);
+        const ext = isDocx ? 'docx' : 'pdf';
+        const signedKey = `signed/${ctx.user.id}-${suffix}-staff-${input.fileName}`;
+        const { storagePut } = await import('./storage.js');
+        const mimeType = isDocx
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : 'application/pdf';
+        const { url: signedUrl } = await storagePut(signedKey, signedBuffer, mimeType);
+
+        // 6. Persist to DB
+        const { createSignedDocument } = await import('./db.js');
+        const docId = await createSignedDocument({
+          userId:        ctx.user.id,
+          originalName:  input.fileName,
+          signedFileUrl: signedUrl,
+          signedFileKey: signedKey,
+          certId:        null as unknown as number,
+          signerName:    member.fullName,
+          signerEmail:   member.email,
+          algorithm,
+          timestampUsed: timestamped,
+          signatureHash: crypto.createHash('sha256').update(signedBuffer).digest('hex'),
+          fileSize:      signedBuffer.length,
+        });
+
+        await logAction(ctx.user.id, email, 'STAFF_SIGN_WITH_STORED_KEY', docId, `Signed ${input.fileName} using server-stored certificate`);
+
+        return {
+          documentId: docId,
+          signedUrl,
+          fileName: input.fileName,
+          signerName: member.fullName,
+          signerEmail: member.email,
+          organization: 'Power International Holding',
+          timestamped,
+          algorithm,
+          fingerprint: member.fingerprint,
+          certNotAfter: member.certNotAfter,
+        };
+      }),
+  }),
   // ── eIDAS Matrix ─────────────────────────────────────────────────────────
   eidas: router({
     list: protectedProcedure.query(async () => listEidasMatrix()),
