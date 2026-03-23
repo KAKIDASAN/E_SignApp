@@ -53,7 +53,9 @@ function ScoreBar({ score }: { score: number }) {
   const color = score >= 80 ? "bg-green-500" : score >= 50 ? "bg-yellow-500" : "bg-red-500";
   return (
     <div className="flex items-center gap-2">
-      <Progress value={score} className="h-2 flex-1" indicatorClassName={color} />
+      <div className="relative h-2 flex-1 overflow-hidden rounded-full bg-primary/20">
+        <div className={`h-full transition-all ${color}`} style={{ width: `${score}%` }} />
+      </div>
       <span className="text-xs font-mono w-8 text-right">{score}</span>
     </div>
   );
