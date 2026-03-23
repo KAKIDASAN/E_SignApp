@@ -7,7 +7,7 @@ import {
   ShieldCheck, Brain, Globe, HelpCircle, Cpu,
   PenLine, ScanSearch, History, ToggleLeft,
   Building2, Webhook, FileSignature, Layers, UserCheck, FilePlus2, Import,
-  Mail, RefreshCw, ShieldAlert, Server, Play, Inbox, GitBranch, Users2, MailOpen,
+  Mail, RefreshCw, ShieldAlert, Server, Play, Inbox, GitBranch, Users2, MailOpen, Microscope,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
@@ -28,6 +28,7 @@ const navGroups = [
       { label: "Staff PKI Management", href: "/staff-pki",             icon: Users,        permission: PERMISSIONS.STAFF_PKI,         help: "Staff PKI module: provision RSA-2048 certificates, store PKCS#12 bundles." },
       { label: "Sign Document",        href: "/sign",                  icon: PenLine,      permission: PERMISSIONS.SIGN_DOCUMENT,     help: "Step-by-step guided workflow to digitally sign a document." },
       { label: "Validate Signature",   href: "/validate",              icon: ScanSearch,   permission: PERMISSIONS.VALIDATE_SIGNATURE,help: "7-stage guided PKI validation pipeline — upload a signed document." },
+      { label: "Inspect Signature",     href: "/inspect-signature",     icon: Microscope,   permission: PERMISSIONS.VALIDATE_SIGNATURE,help: "Deep signature audit viewer — multi-signer, certificate details, RFC 3161 timestamps, rejection reasons.", isNew: true },
       { label: "Document History",     href: "/history",               icon: History,      permission: PERMISSIONS.DOCUMENT_HISTORY,  help: "Persistent record of all signed and validated documents." },
       { label: "Certificates",         href: "/certificates",          icon: Award,        permission: PERMISSIONS.CERTIFICATES,      help: "View and manage X.509 certificate chains, expiry dates, and trust anchors." },
       { label: "CSR Generator",        href: "/csr-generator",         icon: FilePlus2,    permission: PERMISSIONS.CSR_WIZARD,        help: "Generate PKCS#10 Certificate Signing Requests from vault keys." },

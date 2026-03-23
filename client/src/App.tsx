@@ -14,6 +14,7 @@ import Dashboard from "./pages/Dashboard";
 import Documents from "./pages/Documents";
 import ValidationResult from "./pages/ValidationResult";
 import ValidationReport from "./pages/ValidationReport";
+import InspectSignature from "./pages/InspectSignature";
 import AuditLogs from "./pages/AuditLogs";
 import CertificateManager from "./pages/CertificateManager";
 import ComplianceReports from "./pages/ComplianceReports";
@@ -78,6 +79,7 @@ function Router() {
       <Route path="/documents"><ProtectedRoute permission={PERMISSIONS.DOCUMENT_HISTORY}><Documents /></ProtectedRoute></Route>
       <Route path="/documents/:id"><ProtectedRoute permission={PERMISSIONS.DOCUMENT_HISTORY}><ValidationResult /></ProtectedRoute></Route>
       <Route path="/report/:documentId"><ProtectedRoute permission={PERMISSIONS.VALIDATE_SIGNATURE}><ValidationReport /></ProtectedRoute></Route>
+      <Route path="/inspect-signature"><ProtectedRoute permission={PERMISSIONS.VALIDATE_SIGNATURE}><InspectSignature /></ProtectedRoute></Route>
       <Route path="/audit-logs"><ProtectedRoute permission={PERMISSIONS.AUDIT_LOGS}><AuditLogs /></ProtectedRoute></Route>
       <Route path="/certificates"><ProtectedRoute permission={PERMISSIONS.CERTIFICATES}><CertificateManager /></ProtectedRoute></Route>
       <Route path="/compliance"><ProtectedRoute permission={PERMISSIONS.COMPLIANCE_REPORTS}><ComplianceReports /></ProtectedRoute></Route>

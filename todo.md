@@ -424,6 +424,23 @@
 - [x] All 77 tests passing
 
 ## Bug Fix (Round 41) - Signature Not Shown on Document
-- [ ] Diagnose why signatures are not displayed on signed documents
-- [ ] Fix backend signature retrieval / frontend rendering
-- [ ] All tests still passing
+- [x] Diagnose why signatures are not displayed on signed documents (Step 5 missing certIssuer/certNotBefore/certNotAfter fields)
+- [x] Fix backend: add certIssuer, certNotBefore, certNotAfter to signDocument return in both OOXML and CAdES paths
+- [x] Fix frontend: add signature details panel to Step 5 (signer name, issuer, serial, hash, algorithm, validity dates)
+- [x] Fix /report/:documentId route missing from App.tsx (ValidationReport page unreachable)
+- [x] All 77 tests still passing
+
+## Feature: Inspect Signature / Inspect Document (Round 42 - Signature Audit Viewer)
+- [x] Build server/signatureInspectionService.ts: parse OOXML + XMLDSig/XAdES + CAdES/PAdES signatures from uploaded document
+- [x] Add signing.inspectDocument tRPC procedure: returns documentHash, overallStatus, signatures[]
+- [x] Create client/src/pages/InspectSignature.tsx: 7-section Signature Audit Viewer page
+  - [x] Section 1: Document Summary (filename, hash, signer count, overall status badge, score bar)
+  - [x] Section 2: Signers List (multi-sign, ordered timeline, color-coded status, collapsible cards)
+  - [x] Section 3: Signer Details expandable (cert subject, issuer, serial, thumbprint, valid dates, chain status badge)
+  - [x] Section 4: Signer Message / Comment (reason, description, custom metadata)
+  - [x] Section 5: Rejection Details (reason: modified/expired/revoked/unknown/invalid timestamp)
+  - [x] Section 6: Timestamp RFC 3161 (TSA, time, validity)
+  - [x] Section 7: Signature Integrity (hash at signing vs current hash, match status)
+- [x] Register /inspect-signature route in App.tsx
+- [x] Add "Inspect Signature" sidebar menu item with Microscope icon in AppLayout.tsx (Core group)
+- [x] 10 vitest tests for signatureInspectionService — all 87 tests passing

@@ -1504,6 +1504,18 @@ export const appRouter = router({
         const docxBuffer = Buffer.from(input.fileBase64, 'base64');
         return ooxmlVerify(docxBuffer);
       }),
+
+    // inspectDocument — deep signature audit viewer (all formats)
+    inspectDocument: protectedProcedure
+      .input(z.object({
+        fileBase64: z.string(),
+        fileName: z.string(),
+      }))
+      .mutation(async ({ input }) => {
+        const { inspectDocument } = await import('./signatureInspectionService.js');
+        const fileBuffer = Buffer.from(input.fileBase64, 'base64');
+        return inspectDocument(fileBuffer, input.fileName);
+      }),
   }),
   // ── Workflows ─────────────────────────────────────────────────────────────
   workflows: router({
