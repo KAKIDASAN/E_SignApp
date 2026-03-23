@@ -1319,13 +1319,15 @@ export const appRouter = router({
             tsaUrl: ooxmlResult.timestamped ? 'https://freetsa.org/tsr' : null,
             tsaGenTime: null,
             tsaTokenSize: null,
-            algorithm: 'RSA-SHA256',
+             algorithm: 'RSA-SHA256',
             docHash: crypto.createHash('sha256').update(fileBuffer).digest('hex'),
             certSerial: ooxmlResult.certSerial,
             certSubject: ooxmlResult.certSubject,
+            certIssuer: ooxmlResult.certIssuer,
+            certNotBefore: ooxmlResult.certNotBefore,
+            certNotAfter: ooxmlResult.certNotAfter,
           };
         }
-
         // ── Non-DOCX path: CAdES/PAdES/XAdES/JAdES ───────────────────────────
         const signingResult = await signDocument({
           pdfBuffer: fileBuffer,
@@ -1374,6 +1376,9 @@ export const appRouter = router({
           docHash: signingResult.docHash,
           certSerial: signingResult.certSerial,
           certSubject: signingResult.certSubject,
+          certIssuer: signingResult.certIssuer,
+          certNotBefore: signingResult.certNotBefore,
+          certNotAfter: signingResult.certNotAfter,
         };
       }),
     // signDocx — OOXML-compliant Word signature (ECMA-376 Part 2 §13)

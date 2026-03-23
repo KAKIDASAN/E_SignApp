@@ -422,3 +422,8 @@
 - [x] Add IT Admin instructions banner for installing Root CA on Windows machines
 - [x] 22 new vitest tests for downloadRootCa, downloadCaChain, bulkImportCsv, getCsvTemplate
 - [x] All 77 tests passing
+
+## Bug Fix (Round 41) - Signature Not Shown on Document
+- [ ] Diagnose why signatures are not displayed on signed documents
+- [ ] Fix backend signature retrieval / frontend rendering
+- [ ] All tests still passing

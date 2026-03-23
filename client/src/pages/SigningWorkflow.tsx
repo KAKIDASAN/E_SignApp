@@ -67,6 +67,14 @@ interface StepState {
   tsaUrl: string | null;
   tsaGenTime: Date | null;
   tsaTokenSize: number | null;
+  // Signature details returned by backend
+  docHash: string | null;
+  certSerial: string | null;
+  certSubject: string | null;
+  certIssuer: string | null;
+  certNotBefore: Date | null;
+  certNotAfter: Date | null;
+  sigAlgorithm: string | null;
   // Step 6
   submitToAudit: boolean;
 }
@@ -755,6 +763,31 @@ function Step5({
                 <Download className="w-4 h-4" /> Download Signed Document ({state.signedFileName})
               </Button>
             </a>
+
+            {/* Signature Details Panel */}
+            <div className="bg-slate-900 border border-slate-700 rounded-xl p-4 space-y-2">
+              <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wide flex items-center gap-1.5 mb-3">
+                <Shield className="w-3.5 h-3.5 text-blue-400" /> Signature Details
+              </h4>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs">
+                {[
+                  { label: "Signature ID", value: state.signatureId, mono: true },
+                  { label: "Algorithm", value: state.sigAlgorithm ?? state.algorithm },
+                  { label: "Signer (CN)", value: state.certSubject },
+                  { label: "Issuer (CA)", value: state.certIssuer },
+                  { label: "Certificate Serial", value: state.certSerial, mono: true },
+                  { label: "Valid From", value: state.certNotBefore ? new Date(state.certNotBefore).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : null },
+                  { label: "Valid Until", value: state.certNotAfter ? new Date(state.certNotAfter).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : null },
+                  { label: "Document Hash (SHA-256)", value: state.docHash, mono: true },
+                ].filter(r => r.value).map(({ label, value, mono }) => (
+                  <div key={label} className="flex flex-col gap-0.5">
+                    <span className="text-slate-500 text-[10px] uppercase tracking-wide">{label}</span>
+                    <span className={`text-slate-200 break-all ${mono ? "font-mono text-[10px]" : "text-xs font-medium"}`}>{value}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             {/* RFC 3161 Timestamp Badge */}
             {state.tsaEmbedded && state.tsaName ? (
               <div className="bg-blue-950/40 border border-blue-700/50 rounded-lg p-3 text-xs space-y-1">
@@ -865,6 +898,7 @@ const DEFAULT_STATE: StepState = {
   reason: "", location: "", contact: "", policyOid: "", algorithm: "SHA-256",
   signedFileUrl: "", signedFileName: "", signatureId: "",
   tsaEmbedded: false, tsaName: null, tsaUrl: null, tsaGenTime: null, tsaTokenSize: null,
+  docHash: null, certSerial: null, certSubject: null, certIssuer: null, certNotBefore: null, certNotAfter: null, sigAlgorithm: null,
   submitToAudit: true,
 };
 
@@ -886,6 +920,13 @@ export default function SigningWorkflow() {
         tsaUrl: data.tsaUrl ?? null,
         tsaGenTime: data.tsaGenTime ? new Date(data.tsaGenTime as unknown as string) : null,
         tsaTokenSize: data.tsaTokenSize ?? null,
+        docHash: (data as any).docHash ?? null,
+        certSerial: (data as any).certSerial ?? null,
+        certSubject: (data as any).certSubject ?? null,
+        certIssuer: (data as any).certIssuer ?? null,
+        certNotBefore: (data as any).certNotBefore ? new Date((data as any).certNotBefore) : null,
+        certNotAfter: (data as any).certNotAfter ? new Date((data as any).certNotAfter) : null,
+        sigAlgorithm: (data as any).algorithm ?? null,
       });
       setSigning(false);
       toast.success("Document signed successfully!");
