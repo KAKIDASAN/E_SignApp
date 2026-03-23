@@ -405,3 +405,20 @@
 - [ ] Update InternalCA.tsx: pre-fill Power Holding details in the Create Root CA form
 - [ ] Update StaffPkiManagement.tsx: show "Issued by: Power International Holding Root CA" in the cert details panel
 - [ ] All 55 tests pass after changes
+
+## DOCX Unreadable Content Fix (Round 16)
+- [ ] Diagnose ZIP corruption in signed DOCX (Word shows "unreadable content")
+- [ ] Fix ooxmlSigningService.ts ZIP assembly bug
+- [ ] Verify signed DOCX opens cleanly in Word
+- [ ] All 55 tests still passing
+
+## Current Session (Round 40) - Bulk Staff Provisioning + Root CA Download
+- [x] Add staffPki.bulkImportCsv tRPC procedure: parse CSV, insert staff members, return summary
+- [x] Add CSV template download endpoint (getCsvTemplate)
+- [x] Add ca.downloadRootCa tRPC procedure: return Root CA PEM + DER for download
+- [x] Add ca.downloadCaChain tRPC procedure: return full CA chain PEM bundle
+- [x] Update StaffPKI.tsx: add CSV Import modal with drag-drop upload, preview, and import button
+- [x] Update StaffPKI.tsx: add Download Root CA button in header toolbar
+- [x] Add IT Admin instructions banner for installing Root CA on Windows machines
+- [x] 22 new vitest tests for downloadRootCa, downloadCaChain, bulkImportCsv, getCsvTemplate
+- [x] All 77 tests passing

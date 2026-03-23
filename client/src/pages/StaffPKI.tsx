@@ -4,14 +4,15 @@
  * Provisioning runs entirely server-side; the frontend polls provisioningStatus.
  */
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import {
   Shield, Users, CheckCircle, Clock, XCircle, AlertTriangle,
   Search, Download, RefreshCw, Key, Eye, EyeOff, ChevronLeft,
   ChevronRight, Lock, Fingerprint, Calendar, Building2, Mail,
-  UserCheck, Loader2, Copy, Check, Play, Package, MapPin, Save
+  UserCheck, Loader2, Copy, Check, Play, Package, MapPin, Save,
+  Upload, FileText, X, Info, ShieldCheck
 } from "lucide-react";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -835,9 +836,77 @@ export default function StaffPKI() {
 
   const isJobRunning = jobStatus?.running ?? false;
 
+  // ── CSV Import state ───────────────────────────────────────────────────────
+  const [showCsvImport, setShowCsvImport] = useState(false);
+  const [csvContent, setCsvContent] = useState("");
+  const [csvPreview, setCsvPreview] = useState<Array<{ row: number; email: string; status: string; reason?: string }>>([]);
+  const [isDryRunDone, setIsDryRunDone] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const templateQuery = trpc.staffPki.getCsvTemplate.useQuery(undefined, { enabled: showCsvImport });
+  const bulkImportMut = trpc.staffPki.bulkImportCsv.useMutation({
+    onSuccess: (data) => {
+      if (data.dryRun) {
+        setCsvPreview(data.results);
+        setIsDryRunDone(true);
+        toast.info(`Preview: ${data.imported} will be imported, ${data.skipped} already exist, ${data.errors} errors`);
+      } else {
+        toast.success(`Import complete: ${data.imported} imported, ${data.skipped} skipped, ${data.errors} errors`);
+        setShowCsvImport(false);
+        setCsvContent("");
+        setCsvPreview([]);
+        setIsDryRunDone(false);
+        utils.staffPki.list.invalidate();
+        utils.staffPki.stats.invalidate();
+      }
+    },
+    onError: (err) => toast.error("Import failed", { description: err.message }),
+  });
+
+  const handleCsvFile = useCallback((file: File) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const text = e.target?.result as string;
+      setCsvContent(text);
+      setIsDryRunDone(false);
+      setCsvPreview([]);
+    };
+    reader.readAsText(file);
+  }, []);
+
+  const handleDrop = useCallback((e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragOver(false);
+    const file = e.dataTransfer.files[0];
+    if (file && file.name.endsWith('.csv')) handleCsvFile(file);
+    else toast.error("Please drop a .csv file");
+  }, [handleCsvFile]);
+
+  // ── Download Root CA ───────────────────────────────────────────────────────
+  const rootCaQuery = trpc.ca.downloadRootCa.useQuery(undefined, { enabled: false });
+  const handleDownloadRootCa = useCallback(async () => {
+    try {
+      const data = await rootCaQuery.refetch();
+      if (!data.data) { toast.error("No Root CA found", { description: "Please create a Root CA in the CA Registry first." }); return; }
+      const ca = data.data;
+      // Download as .cer (DER format)
+      const derBytes = Uint8Array.from(atob(ca.certDerBase64), c => c.charCodeAt(0));
+      const blob = new Blob([derBytes], { type: "application/x-x509-ca-cert" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = ca.filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(`Downloaded: ${ca.filename}`, { description: `Double-click to install on Windows. Subject: ${ca.subject}` });
+    } catch (err: any) {
+      toast.error("Download failed", { description: err.message });
+    }
+  }, [rootCaQuery]);
+
   return (
     <div className="min-h-screen bg-zinc-950 text-white">
-      {/* ── Header ─────────────────────────────────────────────────────────── */}
+      {/* ── Header ───────────────────────────────────────────────────────── */}
       <div className="bg-zinc-900 border-b border-zinc-800 px-6 py-5">
         <div className="flex items-center justify-between flex-wrap gap-4">
           <div className="flex items-center gap-3">
@@ -846,7 +915,7 @@ export default function StaffPKI() {
             </div>
             <div>
               <h1 className="text-xl font-bold text-white">Staff PKI Management</h1>
-              <p className="text-zinc-500 text-sm">RSA-2048 certificates · PKCS#12 bundles · SQL Server</p>
+              <p className="text-zinc-500 text-sm">RSA-2048 certificates · PKCS#12 bundles · Power International Holding</p>
             </div>
           </div>
 
@@ -857,7 +926,25 @@ export default function StaffPKI() {
               className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm font-medium border border-zinc-700 transition-colors disabled:opacity-50"
             >
               {(seedMut.isPending || isSeeding) ? <Loader2 className="w-4 h-4 animate-spin" /> : <Users className="w-4 h-4" />}
-              Seed 500 Staff
+              Seed from Users
+            </button>
+
+            <button
+              onClick={() => setShowCsvImport(true)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm font-medium border border-zinc-700 transition-colors"
+            >
+              <Upload className="w-4 h-4" />
+              Import CSV
+            </button>
+
+            <button
+              onClick={handleDownloadRootCa}
+              disabled={rootCaQuery.isFetching}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-800/60 hover:bg-emerald-700/60 text-emerald-300 text-sm font-medium border border-emerald-700/40 transition-colors disabled:opacity-50"
+              title="Download Root CA certificate for IT admins to install on Windows machines"
+            >
+              {rootCaQuery.isFetching ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+              Download Root CA
             </button>
 
             <button
@@ -870,7 +957,6 @@ export default function StaffPKI() {
                 : <><Play className="w-4 h-4" /> Provision All Pending</>
               }
             </button>
-
 
             <button
               onClick={() => { utils.staffPki.list.invalidate(); utils.staffPki.stats.invalidate(); jobStatusQuery.refetch(); }}
@@ -1064,12 +1150,200 @@ export default function StaffPKI() {
         </div>
       </div>
 
-      {/* ── Detail Dialog ──────────────────────────────────────────────────── */}
+      {/* ── IT Admin Root CA Info Banner ────────────────────────────────────── */}
+      <div className="px-6 pb-4">
+        <div className="bg-emerald-950/30 border border-emerald-800/40 rounded-xl p-4 flex items-start gap-3">
+          <ShieldCheck className="w-5 h-5 text-emerald-400 flex-shrink-0 mt-0.5" />
+          <div className="flex-1">
+            <div className="text-emerald-300 text-sm font-medium mb-1">IT Administrator: Install Root CA on Windows</div>
+            <div className="text-zinc-400 text-xs leading-relaxed">
+              Click <strong className="text-white">Download Root CA</strong> above to get the PIH Root CA certificate (.cer file).
+              Double-click the file on any Windows machine and select <em>Install Certificate &rarr; Local Machine &rarr; Trusted Root Certification Authorities</em>.
+              This makes all staff certificates trusted in Word, Outlook, and Windows.
+              Distribute via Group Policy (GPO) for enterprise-wide deployment.
+            </div>
+          </div>
+          <button
+            onClick={handleDownloadRootCa}
+            disabled={rootCaQuery.isFetching}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700/50 hover:bg-emerald-700 text-emerald-200 text-xs font-medium border border-emerald-600/40 transition-colors disabled:opacity-50 flex-shrink-0"
+          >
+            {rootCaQuery.isFetching ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+            Download .cer
+          </button>
+        </div>
+      </div>
+
+      {/* ── Detail Dialog ────────────────────────────────────────────────────── */}
       {selectedStaff && (
         <StaffDetailDialog
           staff={selectedStaff}
           onClose={() => setSelectedStaff(null)}
         />
+      )}
+
+      {/* ── CSV Import Modal ─────────────────────────────────────────────────── */}
+      {showCsvImport && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
+          <div className="bg-zinc-900 border border-zinc-700 rounded-xl w-full max-w-2xl mx-4 shadow-2xl flex flex-col max-h-[90vh]">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-800">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-lg bg-blue-600/20 border border-blue-500/30 flex items-center justify-center">
+                  <Upload className="w-4 h-4 text-blue-400" />
+                </div>
+                <div>
+                  <div className="text-white font-semibold">Bulk Staff Import</div>
+                  <div className="text-zinc-500 text-xs">Import up to 500 staff members from a CSV file</div>
+                </div>
+              </div>
+              <button onClick={() => { setShowCsvImport(false); setCsvContent(""); setCsvPreview([]); setIsDryRunDone(false); }} className="p-2 rounded-lg hover:bg-zinc-800 text-zinc-400 transition-colors">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {/* Template download */}
+              <div className="flex items-center justify-between bg-zinc-800/60 rounded-lg px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-zinc-400" />
+                  <span className="text-zinc-300 text-sm">Download CSV Template</span>
+                  <span className="text-zinc-500 text-xs">(staffId, fullName, firstName, lastName, email, department, jobTitle, hireDate)</span>
+                </div>
+                <button
+                  onClick={() => {
+                    if (!templateQuery.data) return;
+                    const blob = new Blob([templateQuery.data.csv], { type: "text/csv" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a"); a.href = url; a.download = "staff-import-template.csv"; a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-700 hover:bg-zinc-600 text-zinc-300 text-xs font-medium transition-colors"
+                >
+                  <Download className="w-3 h-3" /> Template
+                </button>
+              </div>
+
+              {/* Drop zone */}
+              <div
+                onDragOver={e => { e.preventDefault(); setIsDragOver(true); }}
+                onDragLeave={() => setIsDragOver(false)}
+                onDrop={handleDrop}
+                className={`border-2 border-dashed rounded-xl p-8 text-center transition-colors cursor-pointer ${
+                  isDragOver ? "border-blue-500 bg-blue-500/10" : "border-zinc-700 hover:border-zinc-500"
+                }`}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".csv"
+                  className="hidden"
+                  onChange={e => { const f = e.target.files?.[0]; if (f) handleCsvFile(f); }}
+                />
+                {csvContent ? (
+                  <div className="flex items-center justify-center gap-2 text-emerald-400">
+                    <CheckCircle className="w-5 h-5" />
+                    <span className="text-sm font-medium">CSV loaded — {csvContent.split('\n').length - 1} data rows</span>
+                  </div>
+                ) : (
+                  <>
+                    <Upload className="w-8 h-8 text-zinc-600 mx-auto mb-2" />
+                    <div className="text-zinc-400 text-sm">Drop your CSV file here, or click to browse</div>
+                    <div className="text-zinc-600 text-xs mt-1">Supports .csv files up to 10,000 rows</div>
+                  </>
+                )}
+              </div>
+
+              {/* Paste CSV */}
+              {!csvContent && (
+                <div>
+                  <label className="text-zinc-500 text-xs block mb-1">Or paste CSV content directly:</label>
+                  <textarea
+                    className="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-blue-500 resize-none"
+                    rows={5}
+                    placeholder="staffId,fullName,firstName,lastName,email,department,jobTitle,hireDate&#10;EMP-0001,Ahmed Al-Rashidi,Ahmed,Al-Rashidi,ahmed@powerholding.com,Finance,Manager,2024-01-15"
+                    onChange={e => { setCsvContent(e.target.value); setIsDryRunDone(false); setCsvPreview([]); }}
+                  />
+                </div>
+              )}
+
+              {/* Preview results */}
+              {isDryRunDone && csvPreview.length > 0 && (
+                <div>
+                  <div className="text-zinc-400 text-xs mb-2 flex items-center gap-1">
+                    <Info className="w-3 h-3" /> Preview (dry run) — no data has been saved yet
+                  </div>
+                  <div className="bg-zinc-800 rounded-lg overflow-hidden max-h-48 overflow-y-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-zinc-700 text-zinc-500">
+                          <th className="text-left px-3 py-2">Row</th>
+                          <th className="text-left px-3 py-2">Email</th>
+                          <th className="text-left px-3 py-2">Status</th>
+                          <th className="text-left px-3 py-2">Note</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {csvPreview.slice(0, 50).map((r) => (
+                          <tr key={r.row} className="border-b border-zinc-700/50">
+                            <td className="px-3 py-1.5 text-zinc-500">{r.row}</td>
+                            <td className="px-3 py-1.5 text-white">{r.email}</td>
+                            <td className="px-3 py-1.5">
+                              <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                                r.status === 'imported' ? 'bg-emerald-500/20 text-emerald-300' :
+                                r.status === 'skipped' ? 'bg-yellow-500/20 text-yellow-300' :
+                                'bg-red-500/20 text-red-300'
+                              }`}>{r.status}</span>
+                            </td>
+                            <td className="px-3 py-1.5 text-zinc-500">{r.reason ?? ''}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {csvPreview.length > 50 && (
+                      <div className="px-3 py-2 text-zinc-500 text-xs">...and {csvPreview.length - 50} more rows</div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="flex items-center justify-between px-6 py-4 border-t border-zinc-800">
+              <div className="text-zinc-500 text-xs">
+                {csvContent ? `${csvContent.split('\n').filter(l => l.trim()).length - 1} rows ready` : "No file selected"}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => { setShowCsvImport(false); setCsvContent(""); setCsvPreview([]); setIsDryRunDone(false); }}
+                  className="px-4 py-2 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-sm font-medium transition-colors"
+                >
+                  Cancel
+                </button>
+                {!isDryRunDone ? (
+                  <button
+                    onClick={() => { if (csvContent) bulkImportMut.mutate({ csvContent, dryRun: true }); }}
+                    disabled={!csvContent || bulkImportMut.isPending}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-zinc-700 hover:bg-zinc-600 text-white text-sm font-medium transition-colors disabled:opacity-50"
+                  >
+                    {bulkImportMut.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
+                    Preview Import
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => { if (csvContent) bulkImportMut.mutate({ csvContent, dryRun: false }); }}
+                    disabled={bulkImportMut.isPending}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors disabled:opacity-50"
+                  >
+                    {bulkImportMut.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                    Confirm Import
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

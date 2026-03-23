@@ -832,9 +832,48 @@ export const appRouter = router({
         await logAction(ctx.user.id, ctx.user.email ?? null, "CA_DELETE", undefined, `Deleted CA: ${ca.name}`);
         return { success: true };
       }),
+    // ── Download Root CA (PEM + DER base64) ──────────────────────────────
+    downloadRootCa: protectedProcedure
+      .input(z.object({ id: z.number() }).optional())
+      .query(async ({ input }) => {
+        let ca: any;
+        if (input?.id) {
+          ca = await getCaEntryById(input.id);
+          if (!ca) throw new TRPCError({ code: 'NOT_FOUND', message: 'CA not found' });
+        } else {
+          // Return the first active root CA
+          const entries = await listCaEntries();
+          ca = entries.find((e: any) => e.type === 'root') ?? entries[0];
+          if (!ca) throw new TRPCError({ code: 'NOT_FOUND', message: 'No CA certificates found. Please create a Root CA first.' });
+        }
+        if (!ca.certPem) throw new TRPCError({ code: 'NOT_FOUND', message: 'CA certificate PEM not available' });
+        // Convert PEM to DER (base64)
+        const pemBody = ca.certPem
+          .replace(/-----BEGIN CERTIFICATE-----/g, '')
+          .replace(/-----END CERTIFICATE-----/g, '')
+          .replace(/\s+/g, '');
+        return {
+          id: ca.id,
+          name: ca.name,
+          type: ca.type,
+          subject: ca.subject,
+          serialNumber: ca.serialNumber,
+          validFrom: ca.validFrom,
+          validTo: ca.validTo,
+          certPem: ca.certPem,
+          certDerBase64: pemBody,
+          filename: `${(ca.name ?? 'root-ca').replace(/\s+/g, '_').toLowerCase()}.cer`,
+        };
+      }),
+    // ── Download CA chain (all active CAs as PEM bundle) ─────────────────
+    downloadCaChain: protectedProcedure.query(async () => {
+      const entries = await listCaEntries();
+      if (!entries.length) throw new TRPCError({ code: 'NOT_FOUND', message: 'No CA certificates found' });
+      const chainPem = entries.map((e: any) => e.certPem).filter(Boolean).join('\n');
+      return { chainPem, count: entries.length };
+    }),
   }),
-
-  // ── CSR ───────────────────────────────────────────────────────────────────
+  // ── CSR ────────────────────────────────────────────────────────────────────
   csr: router({
     generate: protectedProcedure
       .input(z.object({
@@ -2730,6 +2769,79 @@ export const appRouter = router({
           certNotAfter: member.certNotAfter,
         };
       }),
+    // ── Bulk CSV Import ────────────────────────────────────────────────────
+    bulkImportCsv: adminProcedure
+      .input(z.object({
+        csvContent: z.string(),
+        dryRun: z.boolean().optional().default(false),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const { insertStaffMember } = await import('./db.js');
+        const lines = input.csvContent.split(/\r?\n/).filter(l => l.trim());
+        if (lines.length < 2) throw new TRPCError({ code: 'BAD_REQUEST', message: 'CSV must have a header row and at least one data row' });
+        const header = lines[0].split(',').map(h => h.trim().toLowerCase().replace(/["']/g, ''));
+        const requiredCols = ['email', 'fullname'];
+        for (const col of requiredCols) {
+          if (!header.includes(col)) throw new TRPCError({ code: 'BAD_REQUEST', message: `CSV missing required column: ${col}` });
+        }
+        const emailIdx = header.indexOf('email');
+        const fullNameIdx = header.indexOf('fullname');
+        const firstNameIdx = header.indexOf('firstname');
+        const lastNameIdx = header.indexOf('lastname');
+        const deptIdx = header.indexOf('department');
+        const titleIdx = header.indexOf('jobtitle');
+        const staffIdIdx = header.indexOf('staffid');
+        const hireDateIdx = header.indexOf('hiredate');
+        const results: { row: number; email: string; status: 'imported' | 'skipped' | 'error'; reason?: string }[] = [];
+        let imported = 0, skipped = 0, errors = 0;
+        for (let i = 1; i < lines.length; i++) {
+          const cols = lines[i].split(',').map(c => c.trim().replace(/^["']|["']$/g, ''));
+          const email = cols[emailIdx]?.trim();
+          const fullName = cols[fullNameIdx]?.trim();
+          if (!email || !fullName) {
+            results.push({ row: i + 1, email: email || '(empty)', status: 'error', reason: 'Missing email or fullName' });
+            errors++;
+            continue;
+          }
+          const nameParts = fullName.split(' ');
+          const firstName = firstNameIdx >= 0 ? (cols[firstNameIdx]?.trim() || nameParts[0]) : nameParts[0];
+          const lastName = lastNameIdx >= 0 ? (cols[lastNameIdx]?.trim() || nameParts.slice(1).join(' ') || 'Staff') : (nameParts.slice(1).join(' ') || 'Staff');
+          const department = deptIdx >= 0 ? cols[deptIdx]?.trim() : undefined;
+          const jobTitle = titleIdx >= 0 ? cols[titleIdx]?.trim() : undefined;
+          const hireDate = hireDateIdx >= 0 ? cols[hireDateIdx]?.trim() : undefined;
+          const staffId = staffIdIdx >= 0 && cols[staffIdIdx]?.trim() ? cols[staffIdIdx].trim() : `EMP-${String(i).padStart(4, '0')}-${Date.now().toString(36).slice(-4)}`;
+          if (!input.dryRun) {
+            try {
+              await insertStaffMember({ staffId, firstName, lastName, fullName, email, department, jobTitle, hireDate });
+              results.push({ row: i + 1, email, status: 'imported' });
+              imported++;
+            } catch (e: any) {
+              if (e?.code === 'ER_DUP_ENTRY' || e?.message?.includes('Duplicate')) {
+                results.push({ row: i + 1, email, status: 'skipped', reason: 'Already exists' });
+                skipped++;
+              } else {
+                results.push({ row: i + 1, email, status: 'error', reason: e?.message ?? 'Unknown error' });
+                errors++;
+              }
+            }
+          } else {
+            results.push({ row: i + 1, email, status: 'imported' });
+            imported++;
+          }
+        }
+        if (!input.dryRun) {
+          await logAction(ctx.user.id, ctx.user.email ?? null, 'STAFF_PKI_BULK_IMPORT', undefined, `Bulk CSV import: ${imported} imported, ${skipped} skipped, ${errors} errors`);
+        }
+        return { imported, skipped, errors, total: lines.length - 1, dryRun: input.dryRun ?? false, results };
+      }),
+    // ── CSV Template ───────────────────────────────────────────────────────
+    getCsvTemplate: protectedProcedure.query(() => {
+      const header = 'staffId,fullName,firstName,lastName,email,department,jobTitle,hireDate';
+      const example1 = 'EMP-0001,Ahmed Al-Rashidi,Ahmed,Al-Rashidi,ahmed.rashidi@powerholding.com,Finance,Finance Manager,2024-01-15';
+      const example2 = 'EMP-0002,Fatima Al-Mansoori,Fatima,Al-Mansoori,fatima.mansoori@powerholding.com,HR,HR Director,2023-06-01';
+      const example3 = 'EMP-0003,Mohammed Al-Kuwari,Mohammed,Al-Kuwari,m.kuwari@powerholding.com,Engineering,Senior Engineer,2022-03-20';
+      return { csv: [header, example1, example2, example3].join('\n') };
+    }),
   }),
   // ── eIDAS Matrix ─────────────────────────────────────────────────────────
   eidas: router({
