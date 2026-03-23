@@ -49,12 +49,15 @@ function generateSerial(): string {
 }
 
 function buildDistinguishedName(
-  attrs: { commonName: string; organization?: string; country?: string; email?: string }
+  attrs: { commonName: string; organization?: string; organizationalUnit?: string; country?: string; state?: string; locality?: string; email?: string }
 ): forge.pki.CertificateField[] {
   const fields: forge.pki.CertificateField[] = [
     { name: "commonName", value: attrs.commonName },
   ];
   if (attrs.organization) fields.push({ name: "organizationName", value: attrs.organization });
+  if (attrs.organizationalUnit) fields.push({ name: "organizationalUnitName", value: attrs.organizationalUnit });
+  if (attrs.locality) fields.push({ name: "localityName", value: attrs.locality });
+  if (attrs.state) fields.push({ name: "stateOrProvinceName", value: attrs.state });
   if (attrs.country) fields.push({ name: "countryName", value: attrs.country });
   if (attrs.email) fields.push({ name: "emailAddress", value: attrs.email });
   return fields;
@@ -80,6 +83,9 @@ export async function createRootCa(opts: CaCreateOptions): Promise<CaResult> {
   const attrs = buildDistinguishedName({
     commonName: opts.commonName,
     organization: opts.organization,
+    organizationalUnit: (opts as any).organizationalUnit,
+    locality: (opts as any).locality,
+    state: (opts as any).state,
     country: opts.country,
   });
   cert.setSubject(attrs);
@@ -130,6 +136,9 @@ export async function createIntermediateCa(
   cert.setSubject(buildDistinguishedName({
     commonName: opts.commonName,
     organization: opts.organization,
+    organizationalUnit: (opts as any).organizationalUnit,
+    locality: (opts as any).locality,
+    state: (opts as any).state,
     country: opts.country,
   }));
   cert.setIssuer(caCert.subject.attributes);
@@ -186,6 +195,9 @@ export async function issueCertificate(opts: IssueCertOptions): Promise<IssuedCe
   cert.setSubject(buildDistinguishedName({
     commonName: opts.commonName,
     organization: opts.organization,
+    organizationalUnit: (opts as any).organizationalUnit,
+    locality: (opts as any).locality,
+    state: (opts as any).state,
     country: opts.country,
     email: opts.email,
   }));

@@ -1153,8 +1153,10 @@ export const appRouter = router({
           const testCert = await generateSelfSignedCert({
             commonName: signerName,
             organization: "Power International Holding",
-            organizationalUnit: "PKI",
-            country: "US",
+            organizationalUnit: "PKI Services",
+            country: "QA",
+            locality: "Lusail City",
+            state: "Qatar",
             email: ctx.user.email ?? undefined,
             validDays: 1,
           });
@@ -1175,8 +1177,10 @@ export const appRouter = router({
               const ephemeral = await genCert({
                 commonName: pemParsed.commonName ?? signerName,
                 organization: "Power International Holding",
-                organizationalUnit: "PKI",
-                country: "US",
+                organizationalUnit: "PKI Services",
+                country: "QA",
+                locality: "Lusail City",
+                state: "Qatar",
                 validDays: 1,
               });
               certPem = pemParsed.certPem;
@@ -2136,7 +2140,7 @@ export const appRouter = router({
         const keyPair = await genRsa(2048);
         // Generate self-signed cert for S/MIME
         const { createRootCa: genCert } = await import('./internalCaService');
-        const caResult = await genCert({ commonName: input.commonName ?? input.email, organization: 'S/MIME', country: 'US', validityYears: 1 });
+        const caResult = await genCert({ commonName: input.commonName ?? input.email, organization: 'Power International Holding', organizationalUnit: 'PKI Services', country: 'QA', locality: 'Lusail City', state: 'Qatar', validityYears: 2 } as any);
         const id = await createSmimeKey({ userId: ctx.user.id, email: input.email, certPem: caResult.certPem, encryptedPrivateKey: keyPair.encryptedPrivateKey });
         await logAction(ctx.user.id, ctx.user.email ?? null, 'SMIME_GENERATE', undefined, `Generated S/MIME key for ${input.email}`);
         return { id };
@@ -2236,7 +2240,10 @@ export const appRouter = router({
                 email: member.email,
                 organizationalUnit: member.department ?? 'Staff',
                 organization: 'Power International Holding',
-                validDays: 365,
+                country: 'QA',
+                locality: 'Lusail City',
+                state: 'Qatar',
+                validDays: 730,
                 keyBits: 2048,
               });
               const p12Password = crypto.randomBytes(8).toString('hex');
@@ -2282,7 +2289,10 @@ export const appRouter = router({
           email: member.email,
           organizationalUnit: member.department ?? 'Staff',
           organization: 'Power International Holding',
-          validDays: 365,
+          country: 'QA',
+          locality: 'Lusail City',
+          state: 'Qatar',
+          validDays: 730,
           keyBits: 2048,
         });
         const p12Password = crypto.randomBytes(8).toString('hex');
@@ -2331,7 +2341,10 @@ export const appRouter = router({
           email: member.email,
           organizationalUnit: member.department ?? 'Staff',
           organization: 'Power International Holding',
-          validDays: 365,
+          country: 'QA',
+          locality: 'Lusail City',
+          state: 'Qatar',
+          validDays: 730,
           keyBits: 2048,
         });
         const p12Password = crypto.randomBytes(8).toString('hex');
@@ -2369,7 +2382,10 @@ export const appRouter = router({
           email: member.email,
           organizationalUnit: member.department ?? 'Staff',
           organization: 'Power International Holding',
-          validDays: 365,
+          country: 'QA',
+          locality: 'Lusail City',
+          state: 'Qatar',
+          validDays: 730,
           keyBits: 2048,
         });
         const pfxPassword = crypto.randomBytes(8).toString('hex');

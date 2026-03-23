@@ -410,10 +410,13 @@ export async function ensurePowerHoldingCa(): Promise<void> {
     const caResult = await createRootCa({
       commonName: "Power International Holding Root CA",
       organization: "Power International Holding",
+      organizationalUnit: "PKI Services",
+      locality: "Lusail City",
+      state: "Qatar",
       country: "QA",
       validityYears: 20,
       keySize: 4096,
-    });
+    } as any);
 
     // Store in CA Registry
     await db.insert(caRegistry).values({
@@ -434,10 +437,13 @@ export async function ensurePowerHoldingCa(): Promise<void> {
       {
         commonName: "Power International Holding Signing CA",
         organization: "Power International Holding",
+        organizationalUnit: "PKI Services",
+        locality: "Lusail City",
+        state: "Qatar",
         country: "QA",
         validityYears: 10,
         keySize: 2048,
-      },
+      } as any,
       caResult.certPem,
       caResult.encryptedPrivateKey
     );

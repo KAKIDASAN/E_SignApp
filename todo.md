@@ -395,3 +395,13 @@
 - [ ] Build /staff-sign page: staff upload document, server signs with their stored key, download signed file
 - [ ] Add "Sign with My Certificate" button on Sign Document page (uses server-stored key, no P12 upload)
 - [ ] Add /staff-sign route to App.tsx and sidebar navigation
+
+## Power Holding Company Certificate Integration (Round 39)
+- [ ] Update internalCaService.ts: set default Root CA subject to CN=Power International Holding Root CA, O=Power International Holding, OU=PKI Services, C=QA, L=Lusail City, ST=Qatar
+- [ ] Update internalCaService.ts: set default Intermediate CA subject to CN=Power International Holding Issuing CA, O=Power International Holding, C=QA, L=Lusail City
+- [ ] Update all staff cert provisioning in routers.ts: embed O=Power International Holding, C=QA, L=Lusail City, ST=Qatar in every staff certificate subject
+- [ ] Update test cert generation in routers.ts: use Power Holding org details instead of localhost/Digital Signature Platform
+- [ ] Seed Power Holding Root CA on server startup via ensurePowerHoldingCa() in db.ts
+- [ ] Update InternalCA.tsx: pre-fill Power Holding details in the Create Root CA form
+- [ ] Update StaffPkiManagement.tsx: show "Issued by: Power International Holding Root CA" in the cert details panel
+- [ ] All 55 tests pass after changes
