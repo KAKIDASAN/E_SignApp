@@ -1516,6 +1516,101 @@ export const appRouter = router({
         const fileBuffer = Buffer.from(input.fileBase64, 'base64');
         return inspectDocument(fileBuffer, input.fileName);
       }),
+    // multiSignDocument — sign a document sequentially with multiple staff certificates
+    // Each signer in the array signs the output of the previous signer (chained signing).
+    multiSignDocument: protectedProcedure
+      .input(z.object({
+        fileName:      z.string(),
+        fileBase64:    z.string(),
+        mimeType:      z.string().optional(),
+        format:        z.string().optional(),
+        level:         z.string().optional(),
+        algorithm:     z.string().optional(),
+        reason:        z.string().optional(),
+        location:      z.string().optional(),
+        contact:       z.string().optional(),
+        staffMemberIds: z.array(z.number()).min(1).max(50),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const { getDb } = await import('./db.js');
+        const { staffMembers } = await import('../drizzle/schema.js');
+        const { inArray } = await import('drizzle-orm');
+        const { decryptPrivateKey, encryptPrivateKey } = await import('./keyVaultService.js');
+        const { signDocument } = await import('./documentSigningService.js');
+        const { storagePut } = await import('./storage.js');
+        const crypto = await import('crypto');
+        const db = await getDb();
+        // Load all requested staff members
+        const rows = await db.select().from(staffMembers).where(inArray(staffMembers.id, input.staffMemberIds));
+        if (rows.length === 0) throw new TRPCError({ code: 'NOT_FOUND', message: 'No staff members found' });
+        // Sort by the order requested
+        const ordered = input.staffMemberIds.map(id => rows.find(r => r.id === id)).filter(Boolean) as typeof rows;
+        const results: {
+          staffId: number; signerName: string; status: 'signed' | 'failed';
+          error?: string; certSerial?: string | null; certSubject?: string | null;
+          signatureId?: string;
+        }[] = [];
+        let currentBuffer = Buffer.from(input.fileBase64, 'base64');
+        let lastSignedUrl = '';
+        let lastSignedKey = '';
+        const suffix = Date.now().toString(36);
+        for (const staff of ordered) {
+          if (!staff.certificatePem || !staff.encryptedPrivateKey) {
+            results.push({ staffId: staff.id, signerName: staff.fullName ?? 'Unknown', status: 'failed', error: 'Certificate not provisioned' });
+            continue;
+          }
+          try {
+            const signingResult = await signDocument({
+              pdfBuffer: currentBuffer,
+              certPem: staff.certificatePem,
+              encryptedPrivateKey: staff.encryptedPrivateKey,
+              reason: input.reason,
+              location: input.location,
+              signerName: staff.fullName ?? undefined,
+              useTimestamp: true,
+            });
+            const signedKey = `signed/${ctx.user.id}-${suffix}-${staff.id}-${input.fileName}`;
+            const { url: signedUrl } = await storagePut(signedKey, signingResult.signedPdf, input.mimeType ?? 'application/octet-stream');
+            lastSignedUrl = signedUrl;
+            lastSignedKey = signedKey;
+            currentBuffer = signingResult.signedPdf;
+            const { createSignedDocument } = await import('./db.js');
+            const docId = await createSignedDocument({
+              userId: ctx.user.id,
+              originalName: input.fileName,
+              signedFileUrl: signedUrl,
+              signedFileKey: signedKey,
+              certId: null as unknown as number,
+              signerName: signingResult.signerName,
+              signerEmail: signingResult.signerEmail ?? null,
+              algorithm: signingResult.algorithm,
+              timestampUsed: signingResult.timestampUsed,
+              signatureHash: signingResult.signatureHash,
+              fileSize: currentBuffer.length,
+            });
+            results.push({
+              staffId: staff.id,
+              signerName: staff.fullName ?? 'Unknown',
+              status: 'signed',
+              certSerial: signingResult.certSerial,
+              certSubject: signingResult.certSubject,
+              signatureId: `SIG-${docId}-${suffix}`,
+            });
+          } catch (e: any) {
+            results.push({ staffId: staff.id, signerName: staff.fullName ?? 'Unknown', status: 'failed', error: e?.message ?? 'Signing failed' });
+          }
+        }
+        const signedCount = results.filter(r => r.status === 'signed').length;
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'MULTI_SIGN', undefined,
+          `MultiSign: ${input.fileName} | signers: ${ordered.map(s => s.fullName).join(', ')} | signed: ${signedCount}/${ordered.length}`);
+        return {
+          results,
+          signedCount,
+          totalCount: ordered.length,
+          downloadUrl: lastSignedUrl,
+          fileName: `multi-signed-${input.fileName}`,
+        };
+      }),
   }),
   // ── Workflows ─────────────────────────────────────────────────────────────
   workflows: router({
@@ -2859,6 +2954,38 @@ export const appRouter = router({
       const example3 = 'EMP-0003,Mohammed Al-Kuwari,Mohammed,Al-Kuwari,m.kuwari@powerholding.com,Engineering,Senior Engineer,2022-03-20';
       return { csv: [header, example1, example2, example3].join('\n') };
     }),
+    // ── Quick-add a single staff member inline (no limit) ──────────────────
+    quickAddMember: protectedProcedure
+      .input(z.object({
+        fullName:   z.string().min(2),
+        firstName:  z.string().optional(),
+        lastName:   z.string().optional(),
+        email:      z.string().email(),
+        department: z.string().optional(),
+        jobTitle:   z.string().optional(),
+      }))
+      .mutation(async ({ ctx, input }) => {
+        const { insertStaffMember, listStaffMembers } = await import('./db.js');
+        const nameParts = input.fullName.trim().split(' ');
+        const firstName = input.firstName ?? nameParts[0] ?? input.fullName;
+        const lastName  = input.lastName  ?? (nameParts.slice(1).join(' ') || 'Member');
+        // Auto-generate a unique staffId
+        const total = await (async () => {
+          try {
+            const pool = getRawPool();
+            const [rows] = await pool.execute('SELECT COUNT(*) as cnt FROM staffMembers') as [any[], any];
+            return Number(rows[0]?.cnt ?? 0);
+          } catch { return 0; }
+        })();
+        const staffId = `EMP-${String(total + 1).padStart(4, '0')}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+        await insertStaffMember({ staffId, firstName, lastName, fullName: input.fullName, email: input.email, department: input.department, jobTitle: input.jobTitle });
+        await logAction(ctx.user.id, ctx.user.email ?? null, 'STAFF_QUICK_ADD', undefined, `Quick-added staff: ${input.fullName} (${input.email})`);
+        // Return updated list for the department (or all if no dept)
+        const list = await listStaffMembers({ pageSize: 500 });
+        const allItems = (list as any).items ?? (Array.isArray(list) ? list : []);
+        const added = allItems.find((s: any) => s.email === input.email) ?? null;
+        return { success: true, staffId, member: added ?? null };
+      }),
   }),
   // ── eIDAS Matrix ─────────────────────────────────────────────────────────
   eidas: router({

@@ -444,3 +444,17 @@
 - [x] Register /inspect-signature route in App.tsx
 - [x] Add "Inspect Signature" sidebar menu item with Microscope icon in AppLayout.tsx (Core group)
 - [x] 10 vitest tests for signatureInspectionService — all 87 tests passing
+
+## Feature: Sign Document - Add Staff + Multi-Sign (Round 43)
+- [x] Add staffPki.quickAddMember tRPC procedure (protectedProcedure, no limit on staff count)
+- [x] Add signing.multiSignDocument tRPC procedure: sign document sequentially with up to 50 staff certs
+- [x] Update SigningWorkflow Step 2: replace single-select dropdown with multi-select checklist (scrollable, max-h-48)
+- [x] Add "Add Staff" button in Staff Certificate card header (opens quick-add modal)
+- [x] Quick-add modal: full name, email, department, job title fields with validation
+- [x] Multi-select checklist: provisioned staff shown first with green Active badge, unprovisioned shown greyed-out
+- [x] Counter badge shows "N selected" when multiple signers chosen
+- [x] Multi-sign hint text appears when 2+ signers selected
+- [x] Step 5: per-signer results table with color-coded rows (green=signed, red=failed)
+- [x] Single-signer path unchanged (uses existing signDocument procedure)
+- [x] canProceed updated: staff mode requires staffMemberIds.length > 0
+- [x] All 87 tests still passing

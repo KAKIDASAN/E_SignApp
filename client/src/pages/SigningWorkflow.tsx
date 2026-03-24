@@ -13,6 +13,8 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from "react";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Checkbox } from "@/components/ui/checkbox";
 import { trpc } from "@/lib/trpc";
 import { HelpNode } from "@/components/HelpSystem";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -26,6 +28,7 @@ import {
   ChevronRight, ChevronLeft, Shield, Lock, Clock, Hash,
   AlertTriangle, Info, Download, Eye, Cpu, Globe, Code,
   FileCheck, Key, RefreshCw, FileSpreadsheet, Users, Building2,
+  UserPlus, ListChecks, CheckSquare,
 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import AppLayout from "@/components/AppLayout";
@@ -46,8 +49,12 @@ interface StepState {
   certPassword: string;
   useTestCert: boolean;
   staffMemberId: number | null;
+  staffMemberIds: number[];   // multi-select
   staffDept: string;
   staffMemberName: string;
+  // multi-sign results
+  multiSignResults: { staffId: number; signerName: string; status: 'signed' | 'failed'; error?: string; certSerial?: string | null; certSubject?: string | null; signatureId?: string }[];
+  multiSignDownloadUrl: string;
   // Step 3
   format: SignatureFormat;
   level: SignatureLevel;
@@ -310,6 +317,223 @@ function Step1({ state, setState }: { state: StepState; setState: (s: Partial<St
   );
 }
 
+// ─── StaffCertCard — multi-select + quick-add modal ─────────────────────────
+
+function StaffCertCard({
+  state, setState, isStaff, depts, staffList,
+}: {
+  state: StepState;
+  setState: (s: Partial<StepState>) => void;
+  isStaff: boolean;
+  depts: string[];
+  staffList: { id: number; fullName: string; jobTitle?: string | null; pkiStatus: string }[];
+}) {
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [addForm, setAddForm] = useState({ fullName: '', email: '', department: '', jobTitle: '' });
+  const [addLoading, setAddLoading] = useState(false);
+  const utils = trpc.useUtils();
+  const quickAddMutation = trpc.staffPki.quickAddMember.useMutation({
+    onSuccess: () => {
+      toast.success('Staff member added!');
+      setShowAddModal(false);
+      setAddForm({ fullName: '', email: '', department: '', jobTitle: '' });
+      utils.staffPki.listByDepartment.invalidate();
+      utils.staffPki.departments.invalidate();
+      setAddLoading(false);
+    },
+    onError: (err: { message: string }) => {
+      toast.error(`Failed to add staff: ${err.message}`);
+      setAddLoading(false);
+    },
+  });
+
+  const toggleMember = (id: number, fullName: string) => {
+    const ids = state.staffMemberIds;
+    if (ids.includes(id)) {
+      setState({ staffMemberIds: ids.filter(x => x !== id), staffMemberId: ids.filter(x => x !== id)[0] ?? null });
+    } else {
+      setState({ staffMemberIds: [...ids, id], staffMemberId: id, staffMemberName: fullName });
+    }
+  };
+
+  const provisionedList = staffList.filter(s => s.pkiStatus === 'provisioned');
+  const unprovisionedList = staffList.filter(s => s.pkiStatus !== 'provisioned');
+
+  return (
+    <>
+      <div
+        className={`border-2 rounded-xl p-4 cursor-pointer transition-all ${
+          isStaff ? 'border-emerald-500 bg-emerald-950/20' : 'border-slate-700 hover:border-slate-600 bg-slate-900/50'
+        }`}
+        onClick={() => setState({ certMode: 'staff', useTestCert: false })}
+      >
+        <div className="flex items-center gap-3 mb-2">
+          <Users className="w-5 h-5 text-emerald-400" />
+          <div className="flex-1">
+            <p className="text-sm font-semibold text-slate-200">Staff Certificate</p>
+            <p className="text-xs text-slate-500">PKI directory / provisioned</p>
+          </div>
+          {isStaff && (
+            <button
+              className="flex items-center gap-1 text-xs text-emerald-400 border border-emerald-700 rounded-lg px-2 py-1 hover:bg-emerald-900/40 transition-colors"
+              onClick={(e) => { e.stopPropagation(); setShowAddModal(true); }}
+            >
+              <UserPlus className="w-3.5 h-3.5" /> Add Staff
+            </button>
+          )}
+        </div>
+        {isStaff && (
+          <div className="space-y-3 mt-3" onClick={(e) => e.stopPropagation()}>
+            {/* Department selector */}
+            <div>
+              <Label className="text-xs text-slate-400 flex items-center gap-1 mb-1">
+                <Building2 className="w-3 h-3" /> STEP 1 — DEPARTMENT
+              </Label>
+              <Select
+                value={state.staffDept}
+                onValueChange={(v) => setState({ staffDept: v, staffMemberId: null, staffMemberIds: [], staffMemberName: '' })}
+              >
+                <SelectTrigger className="bg-slate-800 border-slate-700 text-slate-200 text-xs h-8">
+                  <SelectValue placeholder="Select department…" />
+                </SelectTrigger>
+                <SelectContent className="bg-slate-800 border-slate-700">
+                  {depts.map((d: string) => (
+                    <SelectItem key={d} value={d} className="text-slate-200 text-xs">{d}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {/* Multi-select staff checklist */}
+            {state.staffDept && (
+              <div>
+                <Label className="text-xs text-slate-400 flex items-center gap-1 mb-2">
+                  <ListChecks className="w-3 h-3" /> STEP 2 — SELECT SIGNERS
+                  {state.staffMemberIds.length > 0 && (
+                    <span className="ml-auto text-emerald-400 font-semibold">{state.staffMemberIds.length} selected</span>
+                  )}
+                </Label>
+                <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
+                  {staffList.length === 0 && (
+                    <p className="text-xs text-slate-500 py-2 text-center">No staff in this department yet.</p>
+                  )}
+                  {provisionedList.map(s => (
+                    <div
+                      key={s.id}
+                      className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                        state.staffMemberIds.includes(s.id) ? 'bg-emerald-900/30 border border-emerald-700/50' : 'hover:bg-slate-800'
+                      }`}
+                      onClick={() => toggleMember(s.id, s.fullName)}
+                    >
+                      <Checkbox
+                        checked={state.staffMemberIds.includes(s.id)}
+                        onCheckedChange={() => toggleMember(s.id, s.fullName)}
+                        className="border-emerald-600 data-[state=checked]:bg-emerald-600"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs text-slate-200 font-medium truncate">{s.fullName}</p>
+                        {s.jobTitle && <p className="text-[10px] text-slate-500 truncate">{s.jobTitle}</p>}
+                      </div>
+                      <span className="text-[10px] text-emerald-400 shrink-0">● Active</span>
+                    </div>
+                  ))}
+                  {unprovisionedList.map(s => (
+                    <div key={s.id} className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg opacity-40 cursor-not-allowed">
+                      <Checkbox checked={false} disabled className="border-slate-600" />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs text-slate-400 truncate">{s.fullName}</p>
+                        {s.jobTitle && <p className="text-[10px] text-slate-500 truncate">{s.jobTitle}</p>}
+                      </div>
+                      <span className="text-[10px] text-slate-500 shrink-0">No cert</span>
+                    </div>
+                  ))}
+                </div>
+                {state.staffMemberIds.length > 1 && (
+                  <p className="text-[10px] text-emerald-400 mt-1.5 flex items-center gap-1">
+                    <CheckSquare className="w-3 h-3" />
+                    Multi-sign: document will be signed by all {state.staffMemberIds.length} selected signers in sequence.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Quick-Add Staff Modal */}
+      <Dialog open={showAddModal} onOpenChange={setShowAddModal}>
+        <DialogContent className="bg-slate-900 border-slate-700 text-slate-200 max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-slate-100">
+              <UserPlus className="w-5 h-5 text-emerald-400" /> Add Staff Member
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div>
+              <Label className="text-xs text-slate-400">Full Name *</Label>
+              <Input
+                className="mt-1 bg-slate-800 border-slate-700 text-slate-200"
+                placeholder="e.g. Ahmed Al-Rashidi"
+                value={addForm.fullName}
+                onChange={e => setAddForm(f => ({ ...f, fullName: e.target.value }))}
+              />
+            </div>
+            <div>
+              <Label className="text-xs text-slate-400">Email *</Label>
+              <Input
+                className="mt-1 bg-slate-800 border-slate-700 text-slate-200"
+                placeholder="e.g. ahmed@company.com"
+                type="email"
+                value={addForm.email}
+                onChange={e => setAddForm(f => ({ ...f, email: e.target.value }))}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs text-slate-400">Department</Label>
+                <Input
+                  className="mt-1 bg-slate-800 border-slate-700 text-slate-200"
+                  placeholder="e.g. Finance"
+                  value={addForm.department}
+                  onChange={e => setAddForm(f => ({ ...f, department: e.target.value }))}
+                />
+              </div>
+              <div>
+                <Label className="text-xs text-slate-400">Job Title</Label>
+                <Input
+                  className="mt-1 bg-slate-800 border-slate-700 text-slate-200"
+                  placeholder="e.g. Manager"
+                  value={addForm.jobTitle}
+                  onChange={e => setAddForm(f => ({ ...f, jobTitle: e.target.value }))}
+                />
+              </div>
+            </div>
+            <p className="text-[10px] text-slate-500">After adding, go to Staff PKI Management to provision a certificate for this staff member.</p>
+          </div>
+          <DialogFooter className="gap-2">
+            <Button variant="outline" className="border-slate-700 text-slate-300" onClick={() => setShowAddModal(false)}>Cancel</Button>
+            <Button
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              disabled={!addForm.fullName || !addForm.email || addLoading}
+              onClick={() => {
+                setAddLoading(true);
+                quickAddMutation.mutate({
+                  fullName: addForm.fullName,
+                  email: addForm.email,
+                  department: addForm.department || undefined,
+                  jobTitle: addForm.jobTitle || undefined,
+                });
+              }}
+            >
+              {addLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
+              Add Staff Member
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 // ─── Step 2: Select Certificate ───────────────────────────────────────────────
 
 function Step2({ state, setState }: { state: StepState; setState: (s: Partial<StepState>) => void }) {
@@ -415,71 +639,7 @@ function Step2({ state, setState }: { state: StepState; setState: (s: Partial<St
           </div>
 
           {/* Card 3 — Staff Certificate */}
-          <div
-            className={`border-2 rounded-xl p-4 cursor-pointer transition-all ${
-              isStaff ? "border-emerald-500 bg-emerald-950/20" : "border-slate-700 hover:border-slate-600 bg-slate-900/50"
-            }`}
-            onClick={() => setState({ certMode: "staff", useTestCert: false })}
-          >
-            <div className="flex items-center gap-3 mb-2">
-              <Users className="w-5 h-5 text-emerald-400" />
-              <div>
-                <p className="text-sm font-semibold text-slate-200">Staff Certificate</p>
-                <p className="text-xs text-slate-500">PKI directory / provisioned</p>
-              </div>
-            </div>
-            {isStaff && (
-              <div className="space-y-3 mt-3" onClick={(e) => e.stopPropagation()}>
-                {/* Step 1 — Department */}
-                <div>
-                  <Label className="text-xs text-slate-400 flex items-center gap-1 mb-1">
-                    <Building2 className="w-3 h-3" /> STEP 1 — DEPARTMENT
-                  </Label>
-                  <Select
-                    value={state.staffDept}
-                    onValueChange={(v) => setState({ staffDept: v, staffMemberId: null, staffMemberName: "" })}
-                  >
-                    <SelectTrigger className="bg-slate-800 border-slate-700 text-slate-200 text-xs h-8">
-                      <SelectValue placeholder="Select department…" />
-                    </SelectTrigger>
-                    <SelectContent className="bg-slate-800 border-slate-700">
-                      {depts.map((d: string) => (
-                        <SelectItem key={d} value={d} className="text-slate-200 text-xs">{d}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                {/* Step 2 — Staff Member */}
-                {state.staffDept && (
-                  <div>
-                    <Label className="text-xs text-slate-400 flex items-center gap-1 mb-1">
-                      <Users className="w-3 h-3" /> STEP 2 — STAFF MEMBER
-                    </Label>
-                    <Select
-                      value={state.staffMemberId?.toString() ?? ""}
-                      onValueChange={(v) => {
-                        const m = staffList.find((s: { id: number }) => s.id.toString() === v);
-                        setState({ staffMemberId: Number(v), staffMemberName: (m as any)?.fullName ?? "" });
-                      }}
-                    >
-                      <SelectTrigger className="bg-slate-800 border-slate-700 text-slate-200 text-xs h-8">
-                        <SelectValue placeholder="Select staff member…" />
-                      </SelectTrigger>
-                      <SelectContent className="bg-slate-800 border-slate-700">
-                        {staffList.map((s: { id: number; fullName: string; jobTitle?: string | null; pkiStatus: string }) => (
-                          <SelectItem key={s.id} value={s.id.toString()} className="text-slate-200 text-xs">
-                            {s.fullName}
-                            {s.jobTitle && <span className="ml-1 text-slate-400 text-[10px]"> — {s.jobTitle}</span>}
-                            {s.pkiStatus === "provisioned" && <span className="ml-2 text-emerald-400 text-[10px]">● Active</span>}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          <StaffCertCard state={state} setState={setState} isStaff={isStaff} depts={depts} staffList={staffList} />
         </div>
 
         {/* ── Certificate Details Panel (Staff mode only) ────────────── */}
@@ -764,6 +924,33 @@ function Step5({
               </Button>
             </a>
 
+            {/* Multi-sign per-signer results table */}
+            {state.multiSignResults.length > 1 && (
+              <div className="bg-slate-900 border border-slate-700 rounded-xl p-4 space-y-2">
+                <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wide flex items-center gap-1.5 mb-3">
+                  <Users className="w-3.5 h-3.5 text-emerald-400" /> Multi-Signer Results
+                </h4>
+                <div className="space-y-1.5">
+                  {state.multiSignResults.map((r, i) => (
+                    <div key={r.staffId} className={`flex items-center gap-3 px-3 py-2 rounded-lg text-xs ${
+                      r.status === 'signed' ? 'bg-emerald-950/30 border border-emerald-700/40' : 'bg-red-950/30 border border-red-700/40'
+                    }`}>
+                      <span className="text-slate-500 w-4 shrink-0">{i + 1}.</span>
+                      <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                        r.status === 'signed' ? 'bg-emerald-400' : 'bg-red-400'
+                      }`} />
+                      <span className="text-slate-200 font-medium flex-1 truncate">{r.signerName}</span>
+                      {r.status === 'signed' ? (
+                        <span className="text-emerald-400 shrink-0">Signed ✓</span>
+                      ) : (
+                        <span className="text-red-400 shrink-0 truncate max-w-[120px]" title={r.error}>{r.error ?? 'Failed'}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Signature Details Panel */}
             <div className="bg-slate-900 border border-slate-700 rounded-xl p-4 space-y-2">
               <h4 className="text-xs font-semibold text-slate-400 uppercase tracking-wide flex items-center gap-1.5 mb-3">
@@ -893,7 +1080,8 @@ function Step6({ state, setState }: { state: StepState; setState: (s: Partial<St
 const DEFAULT_STATE: StepState = {
   file: null, fileHash: "",
   certMode: "test", certFile: null, certPassword: "", useTestCert: true,
-  staffMemberId: null, staffDept: "", staffMemberName: "",
+  staffMemberId: null, staffMemberIds: [], staffDept: "", staffMemberName: "",
+  multiSignResults: [], multiSignDownloadUrl: "",
   format: "PAdES", level: "B-T",
   reason: "", location: "", contact: "", policyOid: "", algorithm: "SHA-256",
   signedFileUrl: "", signedFileName: "", signatureId: "",
@@ -908,6 +1096,24 @@ export default function SigningWorkflow() {
   const [signing, setSigning] = useState(false);
 
   const setState = (partial: Partial<StepState>) => setStateRaw((prev) => ({ ...prev, ...partial }));
+
+  const multiSignMutation = trpc.signing.multiSignDocument.useMutation({
+    onSuccess: (data) => {
+      setState({
+        multiSignResults: data.results as StepState['multiSignResults'],
+        multiSignDownloadUrl: data.downloadUrl,
+        signedFileUrl: data.downloadUrl,
+        signedFileName: data.fileName,
+        signatureId: `MULTI-${data.signedCount}/${data.totalCount}`,
+      });
+      setSigning(false);
+      toast.success(`Multi-sign complete: ${data.signedCount}/${data.totalCount} signers applied.`);
+    },
+    onError: (err: { message: string }) => {
+      setSigning(false);
+      toast.error(`Multi-sign failed: ${err.message}`);
+    },
+  });
 
   const signMutation = trpc.signing.signDocument.useMutation({
     onSuccess: (data) => {
@@ -943,6 +1149,22 @@ export default function SigningWorkflow() {
     const buf = await state.file.arrayBuffer();
     const arr = new Uint8Array(buf);
     const base64 = btoa(Array.from(arr, (b) => String.fromCharCode(b)).join(""));
+    // Multi-sign path: if staff mode and multiple signers selected
+    if (state.certMode === 'staff' && state.staffMemberIds.length > 1) {
+      multiSignMutation.mutate({
+        fileName: state.file.name,
+        fileBase64: base64,
+        mimeType: state.file.type || 'application/octet-stream',
+        format: state.format,
+        level: state.level,
+        algorithm: state.algorithm,
+        staffMemberIds: state.staffMemberIds,
+        reason: state.reason || undefined,
+        location: state.location || undefined,
+        contact: state.contact || undefined,
+      });
+      return;
+    }
     let certBase64 = "";
     if (state.certFile) {
       const cbuf = await state.certFile.arrayBuffer();
@@ -972,7 +1194,7 @@ export default function SigningWorkflow() {
     if (step === 2) {
       if (state.certMode === "test") return true;
       if (state.certMode === "upload") return !!state.certFile;
-      if (state.certMode === "staff") return !!state.staffMemberId;
+      if (state.certMode === "staff") return state.staffMemberIds.length > 0;
       return false;
     }
     if (step === 3) return !!state.format;
