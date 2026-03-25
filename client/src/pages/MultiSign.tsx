@@ -6,13 +6,17 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
-  GitMerge, Upload, Users, CheckCircle2, XCircle, Clock, Download,
-  Plus, Search, ChevronDown, ChevronUp, FileText, Loader2, AlertCircle,
+  GitMerge, Upload, CheckCircle2, XCircle, Clock, Download,
+  ChevronDown, ChevronUp, FileText, Loader2, AlertCircle,
   Shield, Hash, Calendar, Building2, User, RefreshCw,
 } from "lucide-react";
+import {
+  SigningGroupsPanel,
+  flattenGroupsToIds,
+  type SigningGroup,
+} from "@/components/SigningGroupsPanel";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface SignerResult {
@@ -29,72 +33,6 @@ interface SignerResult {
   sigAlgorithm?: string;
   error?: string;
   downloadUrl?: string;
-}
-
-// ─── Quick Add Staff Modal ─────────────────────────────────────────────────
-function QuickAddModal({
-  open,
-  onClose,
-  onAdded,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onAdded: () => void;
-}) {
-  const [form, setForm] = useState({ fullName: "", email: "", department: "", jobTitle: "" });
-  const addMutation = trpc.staffPki.quickAddMember.useMutation({
-    onSuccess: () => {
-      toast.success("Staff member added successfully");
-      setForm({ fullName: "", email: "", department: "", jobTitle: "" });
-      onAdded();
-      onClose();
-    },
-    onError: (e) => toast.error(e.message),
-  });
-
-  return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Plus className="w-4 h-4" /> Add Staff Member
-          </DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3 py-2">
-          <div>
-            <Label>Full Name *</Label>
-            <Input placeholder="e.g. Ahmed Al-Rashid" value={form.fullName}
-              onChange={e => setForm(f => ({ ...f, fullName: e.target.value }))} />
-          </div>
-          <div>
-            <Label>Email *</Label>
-            <Input type="email" placeholder="ahmed@company.com" value={form.email}
-              onChange={e => setForm(f => ({ ...f, email: e.target.value }))} />
-          </div>
-          <div>
-            <Label>Department</Label>
-            <Input placeholder="e.g. Finance" value={form.department}
-              onChange={e => setForm(f => ({ ...f, department: e.target.value }))} />
-          </div>
-          <div>
-            <Label>Job Title</Label>
-            <Input placeholder="e.g. CFO" value={form.jobTitle}
-              onChange={e => setForm(f => ({ ...f, jobTitle: e.target.value }))} />
-          </div>
-        </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button
-            disabled={!form.fullName || !form.email || addMutation.isPending}
-            onClick={() => addMutation.mutate(form)}
-          >
-            {addMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <Plus className="w-4 h-4 mr-2" />}
-            Add Staff
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
 }
 
 // ─── Signer Result Card ────────────────────────────────────────────────────
@@ -191,10 +129,8 @@ export default function MultiSign() {
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Staff selection state
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  const [showAddModal, setShowAddModal] = useState(false);
+  // Signing groups state (replaces flat selectedIds)
+  const [signingGroups, setSigningGroups] = useState<SigningGroup[]>([]);
 
   // Format & signing options
   const [format, setFormat] = useState<"OOXML" | "CAdES" | "PAdES">("OOXML");
@@ -205,13 +141,7 @@ export default function MultiSign() {
   const [results, setResults] = useState<SignerResult[]>([]);
   const [isSigning, setIsSigning] = useState(false);
 
-  // Fetch staff list
-  const { data: staffData, refetch: refetchStaff } = trpc.staffPki.list.useQuery({
-    page: 1, limit: 200, search: searchQuery,
-  });
-  const staffList = staffData?.items ?? [];
-
-  // Multi-sign mutation
+  // Multi-sign mutation (uses existing multiSignDocument API — no backend change)
   const multiSignMutation = trpc.signing.multiSignDocument.useMutation({
     onSuccess: (data) => {
       setResults(data.results.map((r: any) => ({
@@ -262,23 +192,18 @@ export default function MultiSign() {
     reader.readAsDataURL(f);
   };
 
-  const toggleSigner = (id: number) => {
-    setSelectedIds(prev => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
+  // Flatten groups to ordered staffMemberIds for the existing API
+  const orderedIds = flattenGroupsToIds(signingGroups);
+  const totalSigners = orderedIds.length;
 
   const handleSign = () => {
-    if (!fileBase64 || selectedIds.size === 0) return;
+    if (!fileBase64 || totalSigners === 0) return;
     setIsSigning(true);
     setResults([]);
     multiSignMutation.mutate({
       fileBase64,
       fileName: file!.name,
-      staffMemberIds: Array.from(selectedIds),
+      staffMemberIds: orderedIds,
       format,
       reason,
       location,
@@ -288,7 +213,7 @@ export default function MultiSign() {
   const resetAll = () => {
     setFile(null);
     setFileBase64("");
-    setSelectedIds(new Set());
+    setSigningGroups([]);
     setResults([]);
     setIsSigning(false);
   };
@@ -296,14 +221,6 @@ export default function MultiSign() {
   const signedCount = results.filter(r => r.status === "signed").length;
   const failedCount = results.filter(r => r.status === "failed").length;
   const hasResults = results.length > 0;
-
-  // Filter staff by search
-  const filteredStaff = staffList.filter(s =>
-    !searchQuery ||
-    s.fullName?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    s.department?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    s.jobTitle?.toLowerCase().includes(searchQuery.toLowerCase())
-  );
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-8 space-y-6">
@@ -316,7 +233,7 @@ export default function MultiSign() {
           <div>
             <h1 className="text-2xl font-bold">Multi Sign</h1>
             <p className="text-sm text-muted-foreground">
-              Sign a document with multiple staff members in one click
+              Sign a document with multiple staff members across departments in one click
             </p>
           </div>
         </div>
@@ -436,136 +353,58 @@ export default function MultiSign() {
           </CardContent>
         </Card>
 
-        {/* Right: Staff Selection */}
+        {/* Right: Signing Groups Panel */}
         <Card>
           <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle className="text-base flex items-center gap-2">
-                  <Users className="w-4 h-4 text-primary" /> Select Signers
-                  {selectedIds.size > 0 && (
-                    <Badge className="ml-1 text-xs">{selectedIds.size} selected</Badge>
-                  )}
-                </CardTitle>
-                <CardDescription>Choose staff members to sign with</CardDescription>
-              </div>
-              <Button size="sm" variant="outline" className="h-7 text-xs gap-1"
-                onClick={() => setShowAddModal(true)}>
-                <Plus className="w-3 h-3" /> Add Staff
-              </Button>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {/* Search */}
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-              <Input
-                className="pl-8 h-8 text-sm"
-                placeholder="Search by name, department..."
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-              />
-            </div>
-
-            {/* Staff list */}
-            <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1">
-              {filteredStaff.length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground text-sm">
-                  <Users className="w-8 h-8 mx-auto mb-2 opacity-30" />
-                  <p>No staff members found</p>
-                  <Button size="sm" variant="link" className="mt-1 text-xs"
-                    onClick={() => setShowAddModal(true)}>
-                    Add your first staff member
-                  </Button>
-                </div>
-              ) : (
-                filteredStaff.map(s => {
-                  const isSelected = selectedIds.has(s.id);
-                  const isProvisioned = s.pkiStatus === "active";
-                  return (
-                    <div
-                      key={s.id}
-                      onClick={() => toggleSigner(s.id)}
-                      className={`flex items-center gap-3 p-2.5 rounded-lg cursor-pointer border transition-all ${
-                        isSelected
-                          ? "border-primary bg-primary/10"
-                          : "border-transparent hover:border-border hover:bg-muted/30"
-                      } ${!isProvisioned ? "opacity-50" : ""}`}
-                    >
-                      {/* Checkbox */}
-                      <div className={`w-4 h-4 rounded border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
-                        isSelected ? "border-primary bg-primary" : "border-muted-foreground"
-                      }`}>
-                        {isSelected && <CheckCircle2 className="w-3 h-3 text-primary-foreground" />}
-                      </div>
-                      {/* Info */}
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium truncate">{s.fullName}</p>
-                        <p className="text-xs text-muted-foreground truncate">
-                          {s.department ?? "—"} · {s.jobTitle ?? "—"}
-                        </p>
-                      </div>
-                      {/* Status badge */}
-                      {isProvisioned ? (
-                        <Badge variant="outline" className="text-green-400 border-green-500/30 text-[10px] flex-shrink-0">
-                          Active
-                        </Badge>
-                      ) : (
-                        <Badge variant="outline" className="text-muted-foreground text-[10px] flex-shrink-0">
-                          No cert
-                        </Badge>
-                      )}
-                    </div>
-                  );
-                })
+            <CardTitle className="text-base flex items-center gap-2">
+              <GitMerge className="w-4 h-4 text-primary" /> Signing Groups
+              {totalSigners > 0 && (
+                <Badge className="ml-1 text-xs">{totalSigners} signer{totalSigners !== 1 ? "s" : ""}</Badge>
               )}
-            </div>
-
-            {/* Select all / clear */}
-            {filteredStaff.length > 0 && (
-              <div className="flex gap-2 pt-1">
-                <Button size="sm" variant="ghost" className="h-7 text-xs flex-1"
-                  onClick={() => setSelectedIds(new Set(filteredStaff.filter(s => s.pkiStatus === "active").map(s => s.id)))}>
-                  Select All Active
-                </Button>
-                <Button size="sm" variant="ghost" className="h-7 text-xs flex-1"
-                  onClick={() => setSelectedIds(new Set())}>
-                  Clear
-                </Button>
-              </div>
-            )}
+            </CardTitle>
+            <CardDescription>
+              Organise signers by department. Each group can have unlimited staff.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <SigningGroupsPanel
+              groups={signingGroups}
+              onChange={setSigningGroups}
+            />
           </CardContent>
         </Card>
       </div>
 
       {/* Sign Button */}
-      <div className="flex items-center justify-between p-4 rounded-xl border bg-card">
+      <div className="flex items-center justify-between p-4 rounded-xl border border-border bg-card">
         <div className="text-sm text-muted-foreground">
-          {!file && !selectedIds.size && "Upload a document and select signers to begin"}
-          {file && !selectedIds.size && "Select at least one signer"}
-          {!file && selectedIds.size > 0 && "Upload a document to continue"}
-          {file && selectedIds.size > 0 && (
+          {!file && totalSigners === 0 && "Upload a document and add signing groups to begin"}
+          {file && totalSigners === 0 && "Add at least one signing group with a signer"}
+          {!file && totalSigners > 0 && "Upload a document to continue"}
+          {file && totalSigners > 0 && (
             <span className="text-foreground font-medium">
               Ready to sign <span className="text-primary">{file.name}</span> with{" "}
-              <span className="text-primary">{selectedIds.size} signer{selectedIds.size > 1 ? "s" : ""}</span>
+              <span className="text-primary">{totalSigners} signer{totalSigners !== 1 ? "s" : ""}</span>
+              {" across "}
+              <span className="text-primary">{signingGroups.length} group{signingGroups.length !== 1 ? "s" : ""}</span>
             </span>
           )}
         </div>
         <Button
           size="lg"
-          disabled={!file || selectedIds.size === 0 || isSigning}
+          disabled={!file || totalSigners === 0 || isSigning}
           onClick={handleSign}
-          className="gap-2 min-w-[180px]"
+          className="gap-2 min-w-[200px]"
         >
           {isSigning ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              Signing ({selectedIds.size})...
+              Signing ({totalSigners})...
             </>
           ) : (
             <>
               <GitMerge className="w-4 h-4" />
-              Sign with {selectedIds.size || "All"} Signer{selectedIds.size !== 1 ? "s" : ""}
+              Sign with {totalSigners || "All"} Signer{totalSigners !== 1 ? "s" : ""}
             </>
           )}
         </Button>
@@ -576,23 +415,16 @@ export default function MultiSign() {
         <div className="flex items-start gap-3 p-4 rounded-lg border border-blue-500/20 bg-blue-500/5 text-sm text-blue-300">
           <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
           <div>
-            <p className="font-medium mb-1">How Multi Sign works</p>
+            <p className="font-medium mb-1">How Signing Groups work</p>
             <p className="text-xs text-blue-300/80">
-              The document is signed sequentially by each selected staff member using their provisioned
-              server-side certificate. Each signature is cryptographically chained to the previous one,
-              producing a single output file with all signatures embedded. Only staff members with an
-              active (provisioned) certificate can sign.
+              Create one group per department (e.g. Finance, HR, Legal). Each group can have unlimited
+              staff members. The same department can appear multiple times for different signing rounds.
+              Signers are applied in the global order shown — each signature is cryptographically chained
+              to the previous one. Only staff with an active (provisioned) certificate can sign.
             </p>
           </div>
         </div>
       )}
-
-      {/* Quick Add Modal */}
-      <QuickAddModal
-        open={showAddModal}
-        onClose={() => setShowAddModal(false)}
-        onAdded={() => refetchStaff()}
-      />
     </div>
   );
 }

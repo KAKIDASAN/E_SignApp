@@ -479,3 +479,9 @@
 - [x] Registered /multi-sign route in App.tsx (append-only, no existing routes changed)
 - [x] Added "Multi Sign" sidebar menu item with GitMerge icon in AppLayout.tsx (Core group, after Sign Document)
 - [x] All 102 tests still passing
+
+## Feature: Signing Groups Workflow (Round 46) — COMPLETED
+- [x] Built client/src/components/SigningGroupsPanel.tsx: unlimited groups, department picker (dropdown + free-type), multi-select staff per group with search, drag-to-reorder groups, global signing order badges, Add Staff inline modal per group, Remove Group button
+- [x] Replaced Select Signers panel in MultiSign.tsx with SigningGroupsPanel (full rewrite of right panel, left panel and results unchanged)
+- [x] flattenGroupsToIds() helper flattens signingGroups to ordered staffMemberIds[] for existing multiSignDocument API (no backend change needed)
+- [x] All 102 tests still passing
