@@ -499,3 +499,8 @@
 - [x] Removed unused quickAddMutation and utils declarations
 - [x] All 102 vitest tests still passing
 - [x] Dev server HMR clean (no errors)
+
+## Fix /sign Page Chrome Block (Round 46)
+- [x] Diagnose "This page has been blocked by Chrome" on /sign route in preview
+- [x] Fix root cause: added Content-Security-Policy: frame-ancestors * header to server
+- [x] Verified /sign page loads correctly (200 OK with CSP header)
