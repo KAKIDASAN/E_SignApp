@@ -7,7 +7,7 @@ import {
   ShieldCheck, Brain, Globe, HelpCircle, Cpu,
   PenLine, ScanSearch, History, ToggleLeft,
   Building2, Webhook, FileSignature, Layers, UserCheck, FilePlus2, Import,
-  Mail, RefreshCw, ShieldAlert, Server, Play, Inbox, GitBranch, Users2, MailOpen, Microscope, FileSearch,
+  Mail, RefreshCw, ShieldAlert, Server, Play, Inbox, GitBranch, Users2, MailOpen, Microscope, FileSearch, GitMerge,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
@@ -27,6 +27,7 @@ const navGroups = [
       { label: "Key Vault",            href: "/vault",                 icon: Shield,       permission: PERMISSIONS.KEY_VAULT,         help: "AES-256-GCM encrypted key storage. Store, manage, rotate, and revoke cryptographic keys." },
       { label: "Staff PKI Management", href: "/staff-pki",             icon: Users,        permission: PERMISSIONS.STAFF_PKI,         help: "Staff PKI module: provision RSA-2048 certificates, store PKCS#12 bundles." },
       { label: "Sign Document",        href: "/sign",                  icon: PenLine,      permission: PERMISSIONS.SIGN_DOCUMENT,     help: "Step-by-step guided workflow to digitally sign a document." },
+      { label: "Multi Sign",             href: "/multi-sign",            icon: GitMerge,     permission: PERMISSIONS.SIGN_DOCUMENT,     help: "Sign a document with multiple staff members in one click — sequential multi-signer workflow.", isNew: true },
       { label: "Validate Signature",   href: "/validate",              icon: ScanSearch,   permission: PERMISSIONS.VALIDATE_SIGNATURE,help: "7-stage guided PKI validation pipeline — upload a signed document." },
       { label: "Inspect Signature",     href: "/inspect-signature",     icon: Microscope,   permission: PERMISSIONS.VALIDATE_SIGNATURE,help: "Deep signature audit viewer — multi-signer, certificate details, RFC 3161 timestamps, rejection reasons.", isNew: true },
       // SignatureInspectionModule — ADD-ON items (existing lines above are unchanged)

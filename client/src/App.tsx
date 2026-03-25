@@ -70,6 +70,7 @@ import SystemLogs from "@/pages/SystemLogs";
 import InspectHub from "@/pages/inspect/InspectHub";
 import InspectSignaturePage from "@/pages/inspect/InspectSignaturePage";
 import InspectDocumentPage from "@/pages/inspect/InspectDocumentPage";
+import MultiSign from "@/pages/MultiSign";
 
 function Router() {
   return (
@@ -140,6 +141,7 @@ function Router() {
       <Route path="/inspect"><ProtectedRoute><InspectHub /></ProtectedRoute></Route>
       <Route path="/inspect/signature"><ProtectedRoute><InspectSignaturePage /></ProtectedRoute></Route>
       <Route path="/inspect/document"><ProtectedRoute><InspectDocumentPage /></ProtectedRoute></Route>
+      <Route path="/multi-sign"><ProtectedRoute permission={PERMISSIONS.SIGN_DOCUMENT}><MultiSign /></ProtectedRoute></Route>
       <Route path="/404" component={NotFound} />
       <Route component={NotFound} />
     </Switch>

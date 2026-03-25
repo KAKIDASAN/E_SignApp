@@ -473,3 +473,9 @@
 - [x] All 102 tests passing (was 87, +15 new)
 - [x] Existing signing, validation, and inspection flows unchanged
 - [x] Security: read-only, no private keys exposed, documents not stored
+
+## Feature: Multi Sign Menu (Round 45) — COMPLETED
+- [x] Created client/src/pages/MultiSign.tsx — dedicated multi-sign page with drag-drop upload, multi-select staff checklist, Select All Active, Add Staff modal, format/reason/location options, per-signer results table with expandable cert details
+- [x] Registered /multi-sign route in App.tsx (append-only, no existing routes changed)
+- [x] Added "Multi Sign" sidebar menu item with GitMerge icon in AppLayout.tsx (Core group, after Sign Document)
+- [x] All 102 tests still passing
