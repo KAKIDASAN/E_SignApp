@@ -13,7 +13,6 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from "react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { Checkbox } from "@/components/ui/checkbox";
 import { trpc } from "@/lib/trpc";
 import { HelpNode } from "@/components/HelpSystem";
@@ -31,6 +30,7 @@ import {
   UserPlus, ListChecks, CheckSquare,
 } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import AppLayout from "@/components/AppLayout";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -317,7 +317,7 @@ function Step1({ state, setState }: { state: StepState; setState: (s: Partial<St
   );
 }
 
-// ─── StaffCertCard — multi-select + quick-add modal ─────────────────────────
+// ─── StaffCertCard — multi-select + quick-add popover ───────────────────────
 
 function StaffCertCard({
   state, setState, isStaff, depts, staffList,
@@ -328,24 +328,29 @@ function StaffCertCard({
   depts: string[];
   staffList: { id: number; fullName: string; jobTitle?: string | null; pkiStatus: string }[];
 }) {
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [addForm, setAddForm] = useState({ fullName: '', email: '', department: '', jobTitle: '' });
-  const [addLoading, setAddLoading] = useState(false);
-  const utils = trpc.useUtils();
-  const quickAddMutation = trpc.staffPki.quickAddMember.useMutation({
-    onSuccess: () => {
-      toast.success('Staff member added!');
-      setShowAddModal(false);
-      setAddForm({ fullName: '', email: '', department: '', jobTitle: '' });
-      utils.staffPki.listByDepartment.invalidate();
-      utils.staffPki.departments.invalidate();
-      setAddLoading(false);
-    },
-    onError: (err: { message: string }) => {
-      toast.error(`Failed to add staff: ${err.message}`);
-      setAddLoading(false);
-    },
-  });
+  const [showAddPopover, setShowAddPopover] = useState(false);
+  const [popoverDept, setPopoverDept] = useState('');
+  const [popoverSearch, setPopoverSearch] = useState('');
+  // Staff list for the popover (all departments or filtered)
+  const popoverStaffQuery = trpc.staffPki.listByDepartment.useQuery(
+    { department: popoverDept },
+    { enabled: showAddPopover && !!popoverDept }
+  );
+  const popoverStaffList = (popoverStaffQuery.data as { id: number; fullName: string; jobTitle?: string | null; pkiStatus: string }[] | undefined) ?? [];
+  const filteredPopoverStaff = popoverSearch
+    ? popoverStaffList.filter(s => s.fullName.toLowerCase().includes(popoverSearch.toLowerCase()))
+    : popoverStaffList;
+
+  const toggleMemberFromPopover = (id: number, fullName: string) => {
+    const ids = state.staffMemberIds;
+    if (ids.includes(id)) {
+      setState({ staffMemberIds: ids.filter(x => x !== id), staffMemberId: ids.filter(x => x !== id)[0] ?? null });
+    } else {
+      setState({ staffMemberIds: [...ids, id], staffMemberId: id, staffMemberName: fullName });
+      // Auto-set department if not set
+      if (!state.staffDept && popoverDept) setState({ staffDept: popoverDept });
+    }
+  };
 
   const toggleMember = (id: number, fullName: string) => {
     const ids = state.staffMemberIds;
@@ -374,12 +379,101 @@ function StaffCertCard({
             <p className="text-xs text-slate-500">PKI directory / provisioned</p>
           </div>
           {isStaff && (
-            <button
-              className="flex items-center gap-1 text-xs text-emerald-400 border border-emerald-700 rounded-lg px-2 py-1 hover:bg-emerald-900/40 transition-colors"
-              onClick={(e) => { e.stopPropagation(); setShowAddModal(true); }}
-            >
-              <UserPlus className="w-3.5 h-3.5" /> Add Staff
-            </button>
+            <Popover open={showAddPopover} onOpenChange={setShowAddPopover}>
+              <PopoverTrigger asChild>
+                <button
+                  className="flex items-center gap-1 text-xs text-emerald-400 border border-emerald-700 rounded-lg px-2 py-1 hover:bg-emerald-900/40 transition-colors"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <UserPlus className="w-3.5 h-3.5" /> Add Staff
+                </button>
+              </PopoverTrigger>
+              <PopoverContent
+                className="w-72 bg-slate-900 border-slate-700 p-3 shadow-xl"
+                align="end"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <p className="text-xs font-semibold text-slate-200 mb-2 flex items-center gap-1.5">
+                  <UserPlus className="w-3.5 h-3.5 text-emerald-400" /> Add Staff to Signing List
+                </p>
+                {/* Department dropdown */}
+                <div className="mb-2">
+                  <Label className="text-[10px] text-slate-400 flex items-center gap-1 mb-1">
+                    <Building2 className="w-3 h-3" /> Department
+                  </Label>
+                  <Select value={popoverDept} onValueChange={(v) => { setPopoverDept(v); setPopoverSearch(''); }}>
+                    <SelectTrigger className="bg-slate-800 border-slate-700 text-slate-200 text-xs h-7">
+                      <SelectValue placeholder="Select department…" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-slate-800 border-slate-700">
+                      {depts.map((d: string) => (
+                        <SelectItem key={d} value={d} className="text-slate-200 text-xs">{d}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {/* Staff checklist */}
+                {popoverDept && (
+                  <div>
+                    <Label className="text-[10px] text-slate-400 flex items-center gap-1 mb-1">
+                      <Users className="w-3 h-3" /> Staff Members
+                    </Label>
+                    <Input
+                      className="bg-slate-800 border-slate-700 text-slate-200 text-xs h-7 mb-1.5"
+                      placeholder="Search by name…"
+                      value={popoverSearch}
+                      onChange={e => setPopoverSearch(e.target.value)}
+                    />
+                    <div className="max-h-40 overflow-y-auto space-y-0.5">
+                      {popoverStaffQuery.isLoading && (
+                        <p className="text-[10px] text-slate-500 py-2 text-center">Loading…</p>
+                      )}
+                      {!popoverStaffQuery.isLoading && filteredPopoverStaff.length === 0 && (
+                        <p className="text-[10px] text-slate-500 py-2 text-center">No staff found.</p>
+                      )}
+                      {filteredPopoverStaff.map(s => (
+                        <div
+                          key={s.id}
+                          className={`flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                            state.staffMemberIds.includes(s.id)
+                              ? 'bg-emerald-900/30 border border-emerald-700/50'
+                              : s.pkiStatus === 'provisioned' ? 'hover:bg-slate-800' : 'opacity-40 cursor-not-allowed'
+                          }`}
+                          onClick={() => s.pkiStatus === 'provisioned' && toggleMemberFromPopover(s.id, s.fullName)}
+                        >
+                          <Checkbox
+                            checked={state.staffMemberIds.includes(s.id)}
+                            disabled={s.pkiStatus !== 'provisioned'}
+                            onCheckedChange={() => s.pkiStatus === 'provisioned' && toggleMemberFromPopover(s.id, s.fullName)}
+                            className="border-emerald-600 data-[state=checked]:bg-emerald-600"
+                          />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs text-slate-200 truncate">{s.fullName}</p>
+                            {s.jobTitle && <p className="text-[10px] text-slate-500 truncate">{s.jobTitle}</p>}
+                          </div>
+                          {s.pkiStatus === 'provisioned'
+                            ? <span className="text-[10px] text-emerald-400 shrink-0">● Active</span>
+                            : <span className="text-[10px] text-slate-500 shrink-0">No cert</span>
+                          }
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {state.staffMemberIds.length > 0 && (
+                  <div className="mt-2 pt-2 border-t border-slate-700">
+                    <p className="text-[10px] text-emerald-400 font-semibold">{state.staffMemberIds.length} signer{state.staffMemberIds.length > 1 ? 's' : ''} selected</p>
+                    <Button
+                      size="sm"
+                      className="w-full mt-1.5 h-7 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                      onClick={() => setShowAddPopover(false)}
+                    >
+                      Done
+                    </Button>
+                  </div>
+                )}
+              </PopoverContent>
+            </Popover>
           )}
         </div>
         {isStaff && (
@@ -459,77 +553,6 @@ function StaffCertCard({
         )}
       </div>
 
-      {/* Quick-Add Staff Modal */}
-      <Dialog open={showAddModal} onOpenChange={setShowAddModal}>
-        <DialogContent className="bg-slate-900 border-slate-700 text-slate-200 max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-slate-100">
-              <UserPlus className="w-5 h-5 text-emerald-400" /> Add Staff Member
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div>
-              <Label className="text-xs text-slate-400">Full Name *</Label>
-              <Input
-                className="mt-1 bg-slate-800 border-slate-700 text-slate-200"
-                placeholder="e.g. Ahmed Al-Rashidi"
-                value={addForm.fullName}
-                onChange={e => setAddForm(f => ({ ...f, fullName: e.target.value }))}
-              />
-            </div>
-            <div>
-              <Label className="text-xs text-slate-400">Email *</Label>
-              <Input
-                className="mt-1 bg-slate-800 border-slate-700 text-slate-200"
-                placeholder="e.g. ahmed@company.com"
-                type="email"
-                value={addForm.email}
-                onChange={e => setAddForm(f => ({ ...f, email: e.target.value }))}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label className="text-xs text-slate-400">Department</Label>
-                <Input
-                  className="mt-1 bg-slate-800 border-slate-700 text-slate-200"
-                  placeholder="e.g. Finance"
-                  value={addForm.department}
-                  onChange={e => setAddForm(f => ({ ...f, department: e.target.value }))}
-                />
-              </div>
-              <div>
-                <Label className="text-xs text-slate-400">Job Title</Label>
-                <Input
-                  className="mt-1 bg-slate-800 border-slate-700 text-slate-200"
-                  placeholder="e.g. Manager"
-                  value={addForm.jobTitle}
-                  onChange={e => setAddForm(f => ({ ...f, jobTitle: e.target.value }))}
-                />
-              </div>
-            </div>
-            <p className="text-[10px] text-slate-500">After adding, go to Staff PKI Management to provision a certificate for this staff member.</p>
-          </div>
-          <DialogFooter className="gap-2">
-            <Button variant="outline" className="border-slate-700 text-slate-300" onClick={() => setShowAddModal(false)}>Cancel</Button>
-            <Button
-              className="bg-emerald-600 hover:bg-emerald-700 text-white"
-              disabled={!addForm.fullName || !addForm.email || addLoading}
-              onClick={() => {
-                setAddLoading(true);
-                quickAddMutation.mutate({
-                  fullName: addForm.fullName,
-                  email: addForm.email,
-                  department: addForm.department || undefined,
-                  jobTitle: addForm.jobTitle || undefined,
-                });
-              }}
-            >
-              {addLoading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
-              Add Staff Member
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

@@ -485,3 +485,17 @@
 - [x] Replaced Select Signers panel in MultiSign.tsx with SigningGroupsPanel (full rewrite of right panel, left panel and results unchanged)
 - [x] flattenGroupsToIds() helper flattens signingGroups to ordered staffMemberIds[] for existing multiSignDocument API (no backend change needed)
 - [x] All 102 tests still passing
+
+## Bug Fix: Sign Document Step 2 - Add Staff Dropdown Popover (Round 47)
+- [ ] Replace Add Staff full modal in SigningWorkflow Step 2 StaffCertCard with inline popover: Department dropdown + Staff checklist
+- [ ] All 102 tests still passing
+
+## Add Staff Popover (Round 45)
+- [x] Replace "Add Staff" Dialog modal in SigningWorkflow.tsx Step 2 with compact Popover
+- [x] Popover shows Department dropdown (select from existing departments)
+- [x] Popover shows Staff checklist with search filter (only provisioned staff selectable)
+- [x] Popover shows selected count and Done button when signers are selected
+- [x] Removed unused Dialog/DialogContent/DialogHeader/DialogTitle/DialogFooter imports
+- [x] Removed unused quickAddMutation and utils declarations
+- [x] All 102 vitest tests still passing
+- [x] Dev server HMR clean (no errors)
