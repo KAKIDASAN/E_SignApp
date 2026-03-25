@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 import { trpc } from "@/lib/trpc";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,8 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Plus, Trash2, Search, ChevronDown, ChevronUp, GripVertical,
   Building2, Users, CheckCircle2, AlertCircle, UserPlus, Loader2,
@@ -110,33 +112,45 @@ function QuickAddModal({
   );
 }
 
-// ─── Staff Picker Modal (per group) ──────────────────────────────────────────
-function StaffPickerModal({
-  open,
-  onClose,
+// ─── Staff Picker Popover (inline, per group) ─────────────────────────────────
+function StaffPickerPopover({
   group,
   allStaff,
   onSelect,
   onAddStaff,
 }: {
-  open: boolean;
-  onClose: () => void;
   group: SigningGroup;
   allStaff: any[];
   onSelect: (staff: any[]) => void;
   onAddStaff: () => void;
 }) {
+  const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [deptFilter, setDeptFilter] = useState<string>("all");
   const [selected, setSelected] = useState<Set<number>>(
     new Set(group.signers.map(s => s.id))
   );
 
-  const filtered = allStaff.filter(s =>
-    !search ||
-    s.fullName?.toLowerCase().includes(search.toLowerCase()) ||
-    s.department?.toLowerCase().includes(search.toLowerCase()) ||
-    s.jobTitle?.toLowerCase().includes(search.toLowerCase())
-  );
+  // Sync selection when popover opens
+  const handleOpenChange = (o: boolean) => {
+    if (o) setSelected(new Set(group.signers.map(s => s.id)));
+    setOpen(o);
+  };
+
+  // Unique departments from all staff
+  const departments = useMemo(() => {
+    const depts = new Set<string>();
+    allStaff.forEach(s => { if (s.department) depts.add(s.department); });
+    return Array.from(depts).sort();
+  }, [allStaff]);
+
+  const filtered = useMemo(() => allStaff.filter(s => {
+    const matchesDept = deptFilter === "all" || s.department === deptFilter;
+    const matchesSearch = !search ||
+      s.fullName?.toLowerCase().includes(search.toLowerCase()) ||
+      s.jobTitle?.toLowerCase().includes(search.toLowerCase());
+    return matchesDept && matchesSearch;
+  }), [allStaff, deptFilter, search]);
 
   const toggle = (id: number) => {
     setSelected(prev => {
@@ -147,101 +161,118 @@ function StaffPickerModal({
     });
   };
 
-  const handleConfirm = () => {
+  const handleDone = () => {
     const picked = allStaff.filter(s => selected.has(s.id));
     onSelect(picked);
-    onClose();
+    setOpen(false);
   };
 
   return (
-    <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Users className="w-4 h-4" />
-            Select Staff — {group.department || "Unnamed Group"}
-          </DialogTitle>
-        </DialogHeader>
+    <Popover open={open} onOpenChange={handleOpenChange}>
+      <PopoverTrigger asChild>
+        <Button size="sm" variant="outline" className="h-7 text-xs flex-1 gap-1">
+          <Users className="w-3 h-3" /> Select Staff
+          {group.signers.length > 0 && (
+            <Badge className="ml-1 h-4 text-[10px] px-1">{group.signers.length}</Badge>
+          )}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-72 p-3 space-y-2" align="start" side="bottom">
+        {/* Department filter */}
+        <div>
+          <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide mb-1">Department</p>
+          <Select value={deptFilter} onValueChange={setDeptFilter}>
+            <SelectTrigger className="h-8 text-xs">
+              <SelectValue placeholder="All departments" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Departments</SelectItem>
+              {departments.map(d => (
+                <SelectItem key={d} value={d}>{d}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
 
-        <div className="space-y-3">
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
-            <Input
-              className="pl-8 h-8 text-sm"
-              placeholder="Search by name, department..."
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-            />
-          </div>
+        {/* Search */}
+        <div className="relative">
+          <Search className="absolute left-2 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
+          <Input
+            className="pl-7 h-7 text-xs"
+            placeholder="Search by name..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+          />
+        </div>
 
-          <div className="max-h-64 overflow-y-auto space-y-1 pr-1">
-            {filtered.length === 0 ? (
-              <div className="text-center py-6 text-muted-foreground text-sm">
-                <Users className="w-6 h-6 mx-auto mb-2 opacity-30" />
-                <p>No staff found</p>
-                <Button size="sm" variant="link" className="text-xs mt-1" onClick={onAddStaff}>
-                  Add new staff member
-                </Button>
-              </div>
-            ) : (
-              filtered.map(s => {
-                const isSelected = selected.has(s.id);
-                const isProvisioned = s.pkiStatus === "active";
-                return (
-                  <div
-                    key={s.id}
-                    onClick={() => toggle(s.id)}
-                    className={`flex items-center gap-3 p-2.5 rounded-lg cursor-pointer border transition-all ${
-                      isSelected
-                        ? "border-primary bg-primary/10"
-                        : "border-transparent hover:border-border hover:bg-muted/30"
-                    } ${!isProvisioned ? "opacity-50" : ""}`}
-                  >
-                    <div className={`w-4 h-4 rounded border-2 flex items-center justify-center flex-shrink-0 transition-colors ${
-                      isSelected ? "border-primary bg-primary" : "border-muted-foreground"
-                    }`}>
-                      {isSelected && <CheckCircle2 className="w-3 h-3 text-primary-foreground" />}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium truncate">{s.fullName}</p>
-                      <p className="text-xs text-muted-foreground truncate">
-                        {s.department ?? "—"} · {s.jobTitle ?? "—"}
-                      </p>
-                    </div>
-                    {isProvisioned ? (
-                      <Badge variant="outline" className="text-green-400 border-green-500/30 text-[10px] flex-shrink-0">Active</Badge>
-                    ) : (
-                      <Badge variant="outline" className="text-muted-foreground text-[10px] flex-shrink-0">No cert</Badge>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
+        {/* Staff Members label */}
+        <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">Staff Members</p>
 
-          {/* Select all active in this group's department */}
-          {filtered.length > 0 && (
-            <div className="flex gap-2">
-              <Button size="sm" variant="ghost" className="h-7 text-xs flex-1"
-                onClick={() => setSelected(new Set(filtered.filter(s => s.pkiStatus === "active").map(s => s.id)))}>
-                Select All Active
-              </Button>
-              <Button size="sm" variant="ghost" className="h-7 text-xs flex-1"
-                onClick={() => setSelected(new Set())}>
-                Clear
+        {/* Staff checklist */}
+        <div className="max-h-52 overflow-y-auto space-y-1 pr-0.5">
+          {filtered.length === 0 ? (
+            <div className="text-center py-4 text-muted-foreground text-xs">
+              <Users className="w-5 h-5 mx-auto mb-1 opacity-30" />
+              <p>No staff found</p>
+              <Button size="sm" variant="link" className="text-xs mt-1 h-auto p-0" onClick={() => { setOpen(false); onAddStaff(); }}>
+                + Add new staff member
               </Button>
             </div>
+          ) : (
+            filtered.map(s => {
+              const isSelected = selected.has(s.id);
+              const isProvisioned = s.pkiStatus === "active";
+              return (
+                <div
+                  key={s.id}
+                  onClick={() => isProvisioned && toggle(s.id)}
+                  className={`flex items-center gap-2 px-2 py-1.5 rounded-md cursor-pointer transition-colors ${
+                    isSelected
+                      ? "bg-primary/10 border border-primary/30"
+                      : "hover:bg-muted/40 border border-transparent"
+                  } ${!isProvisioned ? "opacity-50 cursor-not-allowed" : ""}`}
+                >
+                  {/* Checkbox */}
+                  <div className={`w-3.5 h-3.5 rounded border flex items-center justify-center flex-shrink-0 transition-colors ${
+                    isSelected ? "border-primary bg-primary" : "border-muted-foreground"
+                  }`}>
+                    {isSelected && <CheckCircle2 className="w-2.5 h-2.5 text-primary-foreground" />}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-xs font-medium truncate">{s.fullName}</p>
+                    <p className="text-[10px] text-muted-foreground truncate">{s.jobTitle ?? s.department ?? "—"}</p>
+                  </div>
+                  {isProvisioned ? (
+                    <span className="text-[9px] text-green-400 font-medium flex-shrink-0">● Active</span>
+                  ) : (
+                    <span className="text-[9px] text-muted-foreground flex-shrink-0">No cert</span>
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
 
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={handleConfirm} disabled={selected.size === 0}>
-            Confirm {selected.size > 0 ? `(${selected.size})` : ""}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        {/* Footer: select all + done */}
+        {filtered.length > 0 && (
+          <div className="flex gap-1.5 pt-1 border-t border-border">
+            <Button size="sm" variant="ghost" className="h-6 text-[10px] flex-1"
+              onClick={() => setSelected(new Set(filtered.filter(s => s.pkiStatus === "active").map(s => s.id)))}>
+              All Active
+            </Button>
+            <Button size="sm" variant="ghost" className="h-6 text-[10px] flex-1"
+              onClick={() => setSelected(new Set())}>
+              Clear
+            </Button>
+            <Button size="sm" className="h-6 text-[10px] flex-1"
+              disabled={selected.size === 0}
+              onClick={handleDone}>
+              Done {selected.size > 0 ? `(${selected.size})` : ""}
+            </Button>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -269,12 +300,9 @@ function GroupCard({
   onMoveDown: () => void;
   onRefetchStaff: () => void;
 }) {
-  const [showPicker, setShowPicker] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
 
   const handleSelectStaff = (picked: any[]) => {
-    // Merge: keep existing signers that are still selected, add new ones
-    const existingMap = new Map(group.signers.map(s => [s.id, s]));
     const newSigners: SigningGroupSigner[] = picked.map((s, i) => ({
       id: s.id,
       fullName: s.fullName,
@@ -403,12 +431,14 @@ function GroupCard({
             </div>
           )}
 
-          {/* Action buttons */}
+          {/* Action buttons: inline Popover + Add New */}
           <div className="flex gap-2 pt-1">
-            <Button size="sm" variant="outline" className="h-7 text-xs flex-1 gap-1"
-              onClick={() => setShowPicker(true)}>
-              <Users className="w-3 h-3" /> Select Staff
-            </Button>
+            <StaffPickerPopover
+              group={group}
+              allStaff={allStaff}
+              onSelect={handleSelectStaff}
+              onAddStaff={() => setShowAddModal(true)}
+            />
             <Button size="sm" variant="outline" className="h-7 text-xs gap-1"
               onClick={() => setShowAddModal(true)}>
               <UserPlus className="w-3 h-3" /> Add New
@@ -417,19 +447,11 @@ function GroupCard({
         </div>
       )}
 
-      {/* Modals */}
-      <StaffPickerModal
-        open={showPicker}
-        onClose={() => setShowPicker(false)}
-        group={group}
-        allStaff={allStaff}
-        onSelect={handleSelectStaff}
-        onAddStaff={() => { setShowPicker(false); setShowAddModal(true); }}
-      />
+      {/* Quick Add Modal */}
       <QuickAddModal
         open={showAddModal}
         onClose={() => setShowAddModal(false)}
-        onAdded={() => { onRefetchStaff(); setShowPicker(true); }}
+        onAdded={onRefetchStaff}
         defaultDepartment={group.department}
       />
     </div>
@@ -438,7 +460,7 @@ function GroupCard({
 
 // ─── Signing Groups Panel (main export) ──────────────────────────────────────
 export function SigningGroupsPanel({ groups, onChange, onRefetchStaff }: Props) {
-  const [staffSearch, setStaffSearch] = useState("");
+  const [staffSearch] = useState("");
 
   const { data: staffData, refetch: refetchStaff } = trpc.staffPki.list.useQuery({
     page: 1, limit: 500, search: staffSearch,

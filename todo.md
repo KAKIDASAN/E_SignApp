@@ -504,3 +504,8 @@
 - [x] Diagnose "This page has been blocked by Chrome" on /sign route in preview
 - [x] Fix root cause: added Content-Security-Policy: frame-ancestors * header to server
 - [x] Verified /sign page loads correctly (200 OK with CSP header)
+
+## Multi Sign - Add Staff Popover (Round 47)
+- [x] Read Multi Sign page code to understand current Add Staff/Group flow
+- [x] Replace Add Staff button with Department dropdown + Staff checklist Popover (same as Sign Document page)
+- [x] Verify UI matches screenshot (popover opens with Department dropdown + Staff Members checklist + Done button)
