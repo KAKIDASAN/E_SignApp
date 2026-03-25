@@ -1516,6 +1516,79 @@ export const appRouter = router({
         const fileBuffer = Buffer.from(input.fileBase64, 'base64');
         return inspectDocument(fileBuffer, input.fileName);
       }),
+    // inspectModule — SignatureInspectionModule ADD-ON procedure
+    // Identical to inspectDocument but exposed under a separate name for the new /inspect/* routes.
+    // This keeps the existing inspectDocument procedure completely unchanged.
+    inspectModule: protectedProcedure
+      .input(z.object({
+        fileBase64: z.string(),
+        fileName: z.string(),
+      }))
+      .mutation(async ({ input }) => {
+        const { inspectDocument } = await import('./signatureInspectionService.js');
+        const fileBuffer = Buffer.from(input.fileBase64, 'base64');
+        const report = await inspectDocument(fileBuffer, input.fileName);
+        // Return the full InspectionReport — same shape as the REST endpoint
+        return {
+          documentHash: report.documentHash,
+          overallStatus: report.overallStatus,
+          totalSignatures: report.totalSignatures,
+          overallScore: report.overallScore,
+          summary: report.summary,
+          validatedAt: report.validatedAt,
+          filename: report.filename,
+          warnings: report.warnings,
+          errors: report.errors,
+          signatures: report.signers.map((s) => ({
+            index: s.index,
+            name: s.signerName ?? s.signerCN ?? 'Unknown',
+            organization: s.organization,
+            email: s.email,
+            signingTime: s.signingTime,
+            status: s.status,
+            signatureType: s.signatureType,
+            message: s.customMessage ?? s.signingReason ?? null,
+            signingReason: s.signingReason,
+            signingLocation: s.signingLocation,
+            signingContact: s.signingContact,
+            rejectionReason: s.rejectionReasons.length > 0 ? s.rejectionReasons[0] : null,
+            rejectionReasons: s.rejectionReasons,
+            rejectionMessage: s.rejectionMessage,
+            integrityValid: s.integrityValid,
+            integrityError: s.integrityError,
+            score: s.score,
+            certificate: {
+              subject: s.certificate.subject,
+              subjectCN: s.certificate.subjectCN,
+              subjectO: s.certificate.subjectO,
+              subjectOU: s.certificate.subjectOU,
+              subjectC: s.certificate.subjectC,
+              subjectST: s.certificate.subjectST,
+              subjectL: s.certificate.subjectL,
+              issuer: s.certificate.issuer,
+              issuerCN: s.certificate.issuerCN,
+              issuerO: s.certificate.issuerO,
+              serial: s.certificate.serialNumber,
+              validFrom: s.certificate.validFrom,
+              validTo: s.certificate.validTo,
+              thumbprint: s.certificate.thumbprint,
+              chainStatus: s.certificate.chainStatus,
+              keyUsage: s.certificate.keyUsage,
+              extKeyUsage: s.certificate.extKeyUsage,
+              sigAlgorithm: s.certificate.sigAlgorithm,
+              keySize: s.certificate.keySize,
+              email: s.certificate.email,
+            },
+            timestamp: {
+              present: s.timestamp.present,
+              tsa: s.timestamp.tsa,
+              time: s.timestamp.time,
+              valid: s.timestamp.valid,
+              hashAlgorithm: s.timestamp.hashAlgorithm,
+            },
+          })),
+        };
+      }),
     // multiSignDocument — sign a document sequentially with multiple staff certificates
     // Each signer in the array signs the output of the previous signer (chained signing).
     multiSignDocument: protectedProcedure

@@ -458,3 +458,18 @@
 - [x] Single-signer path unchanged (uses existing signDocument procedure)
 - [x] canProceed updated: staff mode requires staffMemberIds.length > 0
 - [x] All 87 tests still passing
+
+## SignatureInspectionModule (Add-On, No Existing Code Modified) — COMPLETED
+- [x] Audited existing routes, sidebar, signatureInspectionService.ts — existing /inspect-signature + signing.inspectDocument NOT modified
+- [x] Created server/modules/signatureInspection/restEndpoint.ts — POST /api/signature/inspect REST endpoint (multer, returns InspectionReport JSON)
+- [x] Registered REST endpoint in server/_core/index.ts (append-only)
+- [x] Added signing.inspectModule tRPC procedure (new, separate from existing signing.inspectDocument)
+- [x] Created client/src/pages/inspect/InspectHub.tsx — /inspect landing page with two entry cards
+- [x] Created client/src/pages/inspect/InspectSignaturePage.tsx — /inspect/signature full 7-section multi-signer audit viewer
+- [x] Created client/src/pages/inspect/InspectDocumentPage.tsx — /inspect/document document-centric view with signer table
+- [x] Registered /inspect, /inspect/signature, /inspect/document routes in App.tsx (append-only)
+- [x] Added FileSearch icon + "Inspect Document" + "Inspect Hub" sidebar items in AppLayout.tsx (append-only)
+- [x] 15 vitest tests in server/signatureInspectionModule.test.ts
+- [x] All 102 tests passing (was 87, +15 new)
+- [x] Existing signing, validation, and inspection flows unchanged
+- [x] Security: read-only, no private keys exposed, documents not stored

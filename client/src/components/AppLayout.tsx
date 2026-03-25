@@ -7,7 +7,7 @@ import {
   ShieldCheck, Brain, Globe, HelpCircle, Cpu,
   PenLine, ScanSearch, History, ToggleLeft,
   Building2, Webhook, FileSignature, Layers, UserCheck, FilePlus2, Import,
-  Mail, RefreshCw, ShieldAlert, Server, Play, Inbox, GitBranch, Users2, MailOpen, Microscope,
+  Mail, RefreshCw, ShieldAlert, Server, Play, Inbox, GitBranch, Users2, MailOpen, Microscope, FileSearch,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
@@ -29,6 +29,9 @@ const navGroups = [
       { label: "Sign Document",        href: "/sign",                  icon: PenLine,      permission: PERMISSIONS.SIGN_DOCUMENT,     help: "Step-by-step guided workflow to digitally sign a document." },
       { label: "Validate Signature",   href: "/validate",              icon: ScanSearch,   permission: PERMISSIONS.VALIDATE_SIGNATURE,help: "7-stage guided PKI validation pipeline — upload a signed document." },
       { label: "Inspect Signature",     href: "/inspect-signature",     icon: Microscope,   permission: PERMISSIONS.VALIDATE_SIGNATURE,help: "Deep signature audit viewer — multi-signer, certificate details, RFC 3161 timestamps, rejection reasons.", isNew: true },
+      // SignatureInspectionModule — ADD-ON items (existing lines above are unchanged)
+      { label: "Inspect Document",       href: "/inspect/document",      icon: FileSearch,   permission: PERMISSIONS.VALIDATE_SIGNATURE,help: "Document-centric audit: overall hash, status, all signers at a glance. Part of SignatureInspectionModule.", isNew: true },
+      { label: "Inspect Hub",            href: "/inspect",               icon: Microscope,   permission: PERMISSIONS.VALIDATE_SIGNATURE,help: "SignatureInspectionModule hub — choose Inspect Signature or Inspect Document.", isNew: true },
       { label: "Document History",     href: "/history",               icon: History,      permission: PERMISSIONS.DOCUMENT_HISTORY,  help: "Persistent record of all signed and validated documents." },
       { label: "Certificates",         href: "/certificates",          icon: Award,        permission: PERMISSIONS.CERTIFICATES,      help: "View and manage X.509 certificate chains, expiry dates, and trust anchors." },
       { label: "CSR Generator",        href: "/csr-generator",         icon: FilePlus2,    permission: PERMISSIONS.CSR_WIZARD,        help: "Generate PKCS#10 Certificate Signing Requests from vault keys." },

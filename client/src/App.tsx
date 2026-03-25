@@ -66,6 +66,10 @@ import DocTypeRegistry from "@/pages/DocTypeRegistry";
 import AlertConfig from "@/pages/AlertConfig";
 import SlaDashboard from "@/pages/SlaDashboard";
 import SystemLogs from "@/pages/SystemLogs";
+// SignatureInspectionModule — ADD-ON routes (do NOT modify existing routes)
+import InspectHub from "@/pages/inspect/InspectHub";
+import InspectSignaturePage from "@/pages/inspect/InspectSignaturePage";
+import InspectDocumentPage from "@/pages/inspect/InspectDocumentPage";
 
 function Router() {
   return (
@@ -132,6 +136,10 @@ function Router() {
       {/* Admin */}
       <Route path="/ca-provider"><ProtectedRoute permission={PERMISSIONS.CA_PROVIDER}><CAProviderSettings /></ProtectedRoute></Route>
       <Route path="/admin/users"><ProtectedRoute permission={PERMISSIONS.USER_MANAGEMENT}><AdminUsers /></ProtectedRoute></Route>
+      {/* SignatureInspectionModule — ADD-ON routes */}
+      <Route path="/inspect"><ProtectedRoute><InspectHub /></ProtectedRoute></Route>
+      <Route path="/inspect/signature"><ProtectedRoute><InspectSignaturePage /></ProtectedRoute></Route>
+      <Route path="/inspect/document"><ProtectedRoute><InspectDocumentPage /></ProtectedRoute></Route>
       <Route path="/404" component={NotFound} />
       <Route component={NotFound} />
     </Switch>

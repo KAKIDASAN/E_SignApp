@@ -6,6 +6,8 @@ import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { registerChatRoutes } from "./chat";
 import { registerLocalAuthRoutes } from "./localAuth";
+// SignatureInspectionModule — ADD-ON, does not modify any existing routes
+import { registerSignatureInspectionRoutes } from "../modules/signatureInspection/restEndpoint";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
@@ -42,6 +44,8 @@ async function startServer() {
   registerLocalAuthRoutes(app);
   // Chat API with streaming and tool calling
   registerChatRoutes(app);
+  // SignatureInspectionModule REST endpoint — ADD-ON (POST /api/signature/inspect)
+  registerSignatureInspectionRoutes(app);
   // tRPC API
   app.use(
     "/api/trpc",
