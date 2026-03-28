@@ -509,3 +509,8 @@
 - [x] Read Multi Sign page code to understand current Add Staff/Group flow
 - [x] Replace Add Staff button with Department dropdown + Staff checklist Popover (same as Sign Document page)
 - [x] Verify UI matches screenshot (popover opens with Department dropdown + Staff Members checklist + Done button)
+
+## Bug Fix: Multi Sign Add Staff Still Not Fixed (Round 48)
+- [ ] Diagnose exact issue with Multi Sign Add Staff flow
+- [ ] Fix the broken Add Staff popover/dropdown
+- [ ] Verify fix works correctly
